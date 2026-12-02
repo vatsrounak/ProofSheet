@@ -1,0 +1,846 @@
+# Design Document: Excel-to-Z3 Compiler (Local Check and Replay)
+
+## Overview
+
+This milestone delivers a local command that reads a real `.xlsx` file, compiles the formulas actually stored in the single `Pricing` worksheet into Z3 terms, and checks pricing policies across a declared input domain. For each violated policy it finds the smallest violating seat count and writes the witness inputs (B4, B5, B6) into a copy of the workbook. LibreOffice Calc recalculates that copy, so a second engine reproduces the witness.
+
+The compiler never hard-codes the demo formulas. Changing a formula in an uploaded workbook changes the verdict when the edit affects the checked policy. Verdicts use the three product terms: **Violation found**, **Verified for the stated inputs**, and **Unable to verify**. Every Unable to verify result carries a reason and, where applicable, the affected cell.
+
+Language: Python 3.12 (per `tech.md`). Backend code lives in `backend/compiler/`, tests in `backend/tests/`, synthetic workbooks in `fixtures/`. Signatures below describe the intended interfaces. No implementation is written in this spec phase.
+
+### Scope
+
+In scope: fixture workbooks, formula parsing, dependency graph, Z3 compilation, policy and division verification, minimal-witness search, workbook replay through LibreOffice, a two-revision price-preservation check, and regression tests.
+
+Out of scope (scheduled in later specs):
+
+- HTTP API (FastAPI endpoints, upload handling)
+- Auto-Heal (LLM-generated formula repair; the repaired revision here is a hand-authored fixture)
+- React/Vite user interface, workbook grid replay, Logic X-Ray
+- MCP server
+- OpenAI rule translation (the ruleset is a hand-written JSON file)
+- Proof Receipt document and exporting an approved repaired workbook (this milestone records the input workbook hash and SMT-LIB queries in the result JSON only)
+- Multiple worksheets, ranges, SUM, ROUND-family functions, lookups
+
+## Fixture Consistency Check
+
+All numbers from the request were recomputed with exact fractions. They are consistent.
+
+| Revision | Witness: 101 seats, annual, referral | Quote (cents) | Effective discount | Gross margin |
+|---|---|---|---|---|
+| 1 original | raw discount 1500+2000+1000 = 4500 bp | 10000 × (10000−4500)/10000 = 5500 ($55.00) | 4500 bp (45%) | (5500−4884)/5500 = 616/5500 = 11.2% (1120 bp) |
+| 2 cap only | MIN(4500, 4000) = 4000 bp | 6000 ($60.00) | 4000 bp (40%) | 1116/6000 = 18.6% (1860 bp) |
+| 3 repaired | MAX(6000, 6105) | 6105 ($61.05) | 3895 bp (38.95%) | 1221/6105 = 20.0% (2000 bp) |
+
+Derivation of the repair. A margin of at least `B11` bp requires quote ≥ cost × 10000 / (10000 − B11). With cost 4884 and floor 2000 bp that is 4884 × 10000 / 8000 = 6105 exactly, and 1221/6105 = 0.2 exactly. So the repaired formula is the capped quote with a cost-based price floor:
+
+`B19 = MAX(B8*(10000-MIN(B18,B10))/10000, B9*10000/(10000-B11))`
+
+Price preservation follows from the formula shape. A revision-1 deal that satisfies both policies has raw discount ≤ 4000 bp, so MIN(B18, B10) = B18 and the cap changes nothing. It also has margin ≥ 2000 bp, so its quote is ≥ 6105 and MAX returns the original quote. The price is unchanged. Only deals that violated a policy in revision 1 change price. The solver proves this across the domain instead of relying on this argument (see the `preserve` check).
+
+The only seat counts where policy outcomes change are at the 100/101 boundary. Raw discount at ≤ 100 seats is at most 1500 + 1000 = 2500 bp. At ≥ 101 seats the combinations are annual only (3500), referral only (3000), neither (2000), and both (4500). Only "annual and referral" exceeds the 4000 bp cap, so 101 seats with both flags is the unique smallest violating deal in revisions 1 and 2 (margin).
+
+### Witness-shift fixture (same verdict, different smallest witness)
+
+`pricing_rev1b_threshold150.xlsx` is revision 1 with the volume-discount threshold in B18 moved from 100 to 150 seats: `=IF(B5,1500,0)+IF(B4>150,2000,0)+IF(B6,1000,0)`. B19 is the revision 1 formula. B18 is in the cone of both policies, so this edit affects them.
+
+Recomputed with exact fractions:
+
+| Deal (seats, annual, referral) | Raw discount | Quote (cents) | Discount | Margin | Revision 1 | Revision 1b |
+|---|---|---|---|---|---|---|
+| 101, TRUE, TRUE | 1500+2000+1000 = 4500 (rev 1); 1500+0+1000 = 2500 (rev 1b) | 5500 (rev 1); 7500 (rev 1b) | 4500 (rev 1); 2500 (rev 1b) | 616/5500 = 1120 bp (rev 1); 2616/7500 = 3488 bp (rev 1b) | both policies violated | both policies hold |
+| 150, TRUE, TRUE | same as the 101 row for rev 1b | 7500 | 2500 | 3488 bp | violated | holds |
+| 151, TRUE, TRUE | 4500 in both | 5500 | 4500 (45.0%) | 1120 bp (11.2%) | violated | violated |
+
+Other combinations never violate in either revision. Above the threshold, annual only gives 3500 bp (quote 6500, margin 1616/6500 = 2486.15… bp) and referral only gives 3000 bp (quote 7000, margin 2116/7000 = 3022.86… bp). Both are within the 4000 bp cap and above the 2000 bp floor.
+
+Results: revision 1 has the smallest violating deal 101, TRUE, TRUE (unchanged). Revision 1b has 151, TRUE, TRUE. Both policies return Violation found in both revisions, so the verdict is the same while the witness changes. The failing set for each policy is {seats ≥ 101, TRUE, TRUE} in revision 1 (5000 − 101 + 1 = 4900 points) and {seats ≥ 151, TRUE, TRUE} in revision 1b (4850 points). The unsat bound query is `B4 ≤ 100` for revision 1 and `B4 ≤ 150` for revision 1b. The baseline scenario (50, FALSE, FALSE) gives the same cached values as revision 1. B24 is outside both policy cones and still returns Violation found at 250.
+
+### Expected verdict matrix (acceptance baseline)
+
+| Workbook | Discount policy (B20 ≤ B10) | Margin policy (B21 ≥ B11) | Division check (B24) |
+|---|---|---|---|
+| `pricing_rev1_original.xlsx` | Violation found: 101, TRUE, TRUE | Violation found: 101, TRUE, TRUE | Violation found: 250, FALSE, FALSE |
+| `pricing_rev2_cap_only.xlsx` | Verified | Violation found: 101, TRUE, TRUE | Violation found: 250 |
+| `pricing_rev3_repaired.xlsx` | Verified | Verified | Violation found: 250 |
+| `pricing_rev3_guarded.xlsx` | Verified | Verified | Verified (no reachable division error) |
+| `pricing_rev1b_threshold150.xlsx` | Violation found: 151, TRUE, TRUE | Violation found: 151, TRUE, TRUE | Violation found: 250, FALSE, FALSE |
+
+## Architecture
+
+```mermaid
+graph TD
+    CLI[cli.py: verify / preserve / replay] --> RS[ruleset.py: load + validate JSON]
+    CLI --> WB[workbook.py: load formulas, cached values, SHA-256]
+    WB --> FP[formula_parser.py: tokens to AST]
+    FP --> DG[depgraph.py: cone, cycles, unsupported cells]
+    DG --> ZC[z3_compile.py: AST to Z3 Term value+defined]
+    RS --> VF[verify.py: domain, policy, division, preserve]
+    ZC --> VF
+    VF --> SOL[(Z3 Solver, 3 s timeout)]
+    VF --> RES[Result model + SMT-LIB text]
+    RES --> RP[replay.py: write witness copy, LibreOffice recalc, compare]
+    RP --> LO[(soffice headless)]
+    RES --> DSP[display.py: cents, bp, percent formatting]
+    DSP --> CLI
+```
+
+Data flow per check: load workbook, parse every formula cell, build the dependency cone for the check's target cell, reject the check as Unable to verify if the cone has an unsupported construct or a cycle, compile the cone to Z3, assert the domain, then query.
+
+Design decisions:
+
+| Decision | Choice | Reason |
+|---|---|---|
+| Numeric sort | Z3 `Real` with exact rational literals; `Int` only for the seat input, converted with `ToReal` | Matches `z3-safety.md`. No floating point anywhere in Z3. |
+| Literal parsing | `fractions.Fraction` built from the decimal text of the cell value, never from a float | Preserves exact witness values. |
+| Division | Compile each expression to a `Term(value, defined)` pair | Z3 real division is total, so Excel `#DIV/0!` must be tracked explicitly. |
+| IF | Branch-aware definedness | Only the taken branch's errors count, as in Excel. MIN and MAX evaluate all arguments. |
+| Minimal witness | Binary search on a monotone bound, not Z3 `Optimize` | "A violation exists with seats ≤ m" is monotone in m. Each query is plain satisfiability with a 3 s timeout, and the unsat bound query doubles as minimality evidence. |
+| Rounding | None in this milestone | See Rounding and Numeric Agreement. |
+| Policy thresholds | Cell references (B10, B11) | The user confirms cell, comparison, and threshold. Editing the threshold cell changes the verdict. |
+| Replay engine | LibreOffice Calc headless conversion | Independent calculation engine. |
+
+## Workbook Layout (Pricing sheet)
+
+| Cell | Role | Content |
+|---|---|---|
+| B4 | input, whole seats | literal; domain 1 to 5000 |
+| B5 | input, annual billing | literal Boolean |
+| B6 | input, referral | literal Boolean |
+| B8 | list price, cents | literal 10000 |
+| B9 | cost per seat, cents | literal 4884 |
+| B10 | discount cap, bp | literal 4000 |
+| B11 | margin floor, bp | literal 2000 |
+| B18 | total discount, bp | `=IF(B5,1500,0)+IF(B4>100,2000,0)+IF(B6,1000,0)` |
+| B19 | quoted price per seat, cents | revision-specific, see below |
+| B20 | effective discount, bp | `=(B8-B19)*10000/B8` |
+| B21 | gross margin, bp | `=(B19-B9)*10000/B19` |
+| B22 | total price, cents | `=B19*B4` |
+| B24 | division check | `=100/(B4-250)`; guarded variant `=IF(B4=250,0,100/(B4-250))` |
+
+B19 per revision:
+
+- Revision 1: `=B8*(10000-B18)/10000`
+- Revision 2: `=B8*(10000-MIN(B18,B10))/10000`
+- Revision 3: `=MAX(B8*(10000-MIN(B18,B10))/10000,B9*10000/(10000-B11))`
+
+B20 and B21 are computed from the actual quote B19, not from B18, so a repair that changes B19 flows into both policy targets. Column A holds text labels. Rows not listed are empty. The saved baseline scenario is B4=50, B5=FALSE, B6=FALSE, which gives cached values B18=0, B19=10000, B20=0, B21=5116, B22=500000, B24=−0.5.
+
+B8 to B11 are supported literal cells and are treated as constants. Only cells named as inputs in the ruleset are symbolic. Mapped inputs must hold literals in the workbook. If one holds a formula the check returns Unable to verify.
+
+### Additional fixtures for negative cases
+
+| File | Difference from revision 3 | Purpose |
+|---|---|---|
+| `pricing_rev3_guarded.xlsx` | B24 guarded | no reachable division error |
+| `pricing_unsupported.xlsx` | B19 wrapped in `ROUND(...,0)` | unsupported function in the policy cone |
+| `pricing_circular.xlsx` | B18 additionally adds `B19*0` | cycle B18 → B19 → B18 |
+| `pricing_rev1b_threshold150.xlsx` | Revision 1 with B18 using `B4>150` instead of `B4>100` | same verdict, different smallest witness (edit sensitivity) |
+
+## Ruleset File (`fixtures/pricing_ruleset.json`)
+
+A hand-written JSON file stands in for the LLM-translated, user-confirmed rule of later specs.
+
+```python
+class InputSpec(TypedDict):
+    cell: str                       # "B4"
+    kind: Literal["int", "bool"]
+    min: int | None                 # int only
+    max: int | None                 # int only
+    minimize: bool                  # exactly one input is the minimized input (B4)
+
+class PolicySpec(TypedDict):
+    id: str                         # "discount_cap"
+    description: str
+    target: str                     # "B20"
+    comparison: Literal["<=", ">=", "<", ">", "="]
+    threshold: str                  # cell reference "B10" or an integer literal string
+
+class CheckSpec(TypedDict):
+    id: str                         # "no_div_error_B24"
+    kind: Literal["defined"]
+    target: str                     # "B24": must be defined across the domain
+
+class Ruleset(TypedDict):
+    sheet: str                      # "Pricing"
+    inputs: list[InputSpec]
+    policies: list[PolicySpec]
+    checks: list[CheckSpec]
+```
+
+Policies: `discount_cap` is `B20 <= B10`. `margin_floor` is `B21 >= B11`. Check: `no_div_error_B24` targets `B24`. Because the thresholds are cell references, editing B10 or B11 in an uploaded workbook changes the result.
+
+## Components and Interfaces
+
+### Component 1: workbook.py
+
+**Purpose**: Load a workbook twice with openpyxl, once for formulas and once for cached values, and compute the file's SHA-256.
+
+```python
+@dataclass(frozen=True)
+class CellData:
+    ref: str                         # "B19"
+    formula: str | None              # text starting with "=", or None
+    literal: Fraction | bool | str | None   # for non-formula cells
+    cached: Fraction | bool | str | ErrorValue | None   # last cached result, None if absent
+
+@dataclass(frozen=True)
+class LoadedWorkbook:
+    path: Path
+    sha256: str
+    sheet: str
+    cells: Mapping[str, CellData]
+
+def load_workbook_snapshot(path: Path, sheet: str) -> LoadedWorkbook: ...
+```
+
+**Responsibilities**:
+- Fail with a clear error if the sheet is missing or the file is not a valid `.xlsx`.
+- Convert numeric cell values to `Fraction` through their shortest decimal text (`repr` of the openpyxl value), not through binary float arithmetic.
+- Hash the raw bytes. The hash identifies the workbook revision in every result.
+- Never modify the source file.
+
+### Component 2: formula_parser.py
+
+**Purpose**: Turn a formula string into an AST using openpyxl's tokenizer and a precedence-climbing parser.
+
+```python
+Node = Num | BoolLit | Ref | Unary | Binary | Call | Unsupported
+
+@dataclass(frozen=True)
+class Num:      value: Fraction
+class BoolLit:  value: bool
+class Ref:      cell: str                     # normalized, "$" removed, same-sheet prefix removed
+class Unary:    op: Literal["-", "+"]; operand: Node
+class Binary:   op: Literal["+","-","*","/","=","<>","<","<=",">",">="]; left: Node; right: Node
+class Call:     name: Literal["IF","MIN","MAX"]; args: tuple[Node, ...]
+class Unsupported: text: str; reason: str     # function, range, other-sheet ref, ^, %, &, strings, etc.
+
+def parse_formula(formula: str, sheet: str) -> Node: ...
+```
+
+Supported grammar (milestone): numeric and Boolean literals, same-sheet single-cell references (`B4`, `$B$4`, `Pricing!B4`), unary minus and plus, `+ - * /`, comparisons, parentheses, and the functions IF (2 or 3 arguments), MIN, MAX (one or more arguments, each a single value). Operator precedence follows Excel: unary sign, then `* /`, then `+ -`, then comparisons, all left-associative. Anything else parses to an `Unsupported` node that records the offending text. The parser does not raise on unsupported input, so one bad cell only affects checks whose cone contains it. An IF with two arguments returns FALSE when the condition is false, as in Excel.
+
+### Component 3: depgraph.py
+
+**Purpose**: Build the cell dependency graph and answer, for a target, which cells it depends on and whether the cone is checkable.
+
+```python
+@dataclass(frozen=True)
+class ConeReport:
+    target: str
+    order: tuple[str, ...]            # dependencies first, deterministic topological order
+    unsupported: tuple[tuple[str, str], ...]   # (cell, reason)
+    cycles: tuple[tuple[str, ...], ...]        # each cycle lists its cells
+    missing: tuple[str, ...]          # referenced cells that are empty or text where a number is required
+
+def build_graph(wb: LoadedWorkbook, asts: Mapping[str, Node]) -> DepGraph: ...
+def cone_of(graph: DepGraph, target: str, input_cells: frozenset[str]) -> ConeReport: ...
+```
+
+**Responsibilities**:
+- Walk only the cone of the target. Cells outside it never block the check (independent checks still run).
+- Stop at mapped input cells and at literal cells.
+- Detect cycles with strongly connected components, restricted to the cone.
+- Report the first affected cell in deterministic order for display.
+- An empty referenced cell counts as 0 in Excel arithmetic. Only text cells in arithmetic are reported as `missing` and treated as unsupported.
+
+### Component 4: z3_compile.py
+
+**Purpose**: Compile the cone into Z3 expressions with explicit definedness.
+
+```python
+@dataclass(frozen=True)
+class Term:
+    value: z3.ExprRef         # Real or Bool
+    defined: z3.BoolRef       # TRUE when no Excel error occurs on the active path
+    sort: Literal["num", "bool"]
+
+@dataclass
+class Compiled:
+    solver_assertions: list[z3.BoolRef]   # cell definitions: cell_Bxx == value, def_Bxx == defined
+    cells: dict[str, Term]                # per-cell Terms (value variable, definedness variable)
+    inputs: dict[str, z3.ExprRef]         # Int and Bool constants for B4, B5, B6
+
+def compile_cone(wb: LoadedWorkbook, asts: Mapping[str, Node], cone: ConeReport,
+                 inputs: Sequence[InputSpec], prefix: str = "") -> Compiled: ...
+def domain_constraints(inputs: Sequence[InputSpec], compiled: Compiled) -> list[z3.BoolRef]: ...
+```
+
+Compilation rules:
+
+| Construct | Value | Defined |
+|---|---|---|
+| Number literal | `RealVal(Fraction)` | true |
+| TRUE / FALSE | Bool constant | true |
+| Input cell (int) | `ToReal(Int const)` | true |
+| Input cell (bool) | Bool const | true |
+| Other literal cell | constant of its exact value | true |
+| Formula cell | fresh Real/Bool const `cell_X`, asserted equal to its expression; `def_X` asserted equal to its definedness | `def_X` |
+| `a + b`, `a - b`, `a * b` | arithmetic on Reals (Bool operands coerce to 1 or 0) | `da ∧ db` |
+| `a / b` | `a / b` | `da ∧ db ∧ b ≠ 0` |
+| Comparison | Real comparison, Bool result; Bool vs number is unsupported | `da ∧ db` |
+| `IF(c, t, e)` | `If(c, t, e)`; a numeric condition is coerced as `≠ 0` | `dc ∧ If(c, dt, de)` |
+| `MIN(a,b,…)`, `MAX(a,b,…)` | nested `If` | conjunction of all argument definedness |
+
+Using fresh named constants per cell keeps the SMT-LIB output readable and lets the model give a value for every cell on the witness path. A cell is "defined across the domain" when `def_X` holds for every domain point. The `prefix` argument namespaces the cells of a second workbook so the preservation check can compile both revisions over shared input constants.
+
+### Component 5: ruleset.py
+
+```python
+def load_ruleset(path: Path) -> Ruleset: ...
+def validate_ruleset(rs: Ruleset, wb: LoadedWorkbook) -> list[str]: ...   # empty list means valid
+```
+
+Validation covers: exactly one `minimize` input; int inputs have `min` and `max`; every referenced cell address is well formed; an `int` input cell is a numeric literal and a `bool` input cell is a Boolean literal in the workbook. A domain with `min > max` is not a validation error. It becomes the verdict Unable to verify with reason "empty domain", so the check reports it as a verdict.
+
+### Component 6: verify.py
+
+```python
+Verdict = Literal["Violation found", "Verified for the stated inputs", "Unable to verify"]
+
+@dataclass(frozen=True)
+class Witness:
+    inputs: dict[str, int | bool]         # {"B4": 101, "B5": True, "B6": True}
+    cells: dict[str, Fraction | bool | None]   # exact values on the witness, None means error
+    violation_kind: Literal["policy_false", "target_undefined"]
+    minimal: bool                         # True only when the below-witness query was proven unsat (or the witness is at the domain minimum)
+    minimality_reason: str | None         # set when minimal is False: the query name and the solver's reason_unknown(), read before that query's scope was popped
+    smtlib_witness: str                   # Witness_Query, rendered from the saved input values and the compiled assertions (cell definitions, domain, violation, one equality per input). Built as text, not captured from a successful check. Replays as sat
+    smtlib_below: str | None              # Below_Witness_Query: cell definitions, domain, violation, and minimized input <= witness-1; captured after its check and before its pop; replays as unsat. None when minimal is False or the witness is at the domain minimum
+
+@dataclass(frozen=True)
+class SavedSat:
+    inputs: dict[str, int | bool]         # exact input values read from the model of the first sat query (seats, annual, referral)
+    cells: dict[str, Fraction | bool | None]   # exact cone cell values from that same model
+    # Saved immediately after the first violation query returns sat, before any other query runs.
+    # Never mutated afterwards. It is the fallback witness whenever a later query returns unknown.
+
+@dataclass(frozen=True)
+class CheckResult:
+    check_id: str
+    verdict: Verdict
+    workbook_sha256: str
+    workbook_name: str
+    domain_text: str                      # "B4 in [1, 5000]; B5 in {FALSE, TRUE}; B6 in {FALSE, TRUE}"
+    witness: Witness | None
+    reason: str | None                    # required when verdict is Unable to verify
+    affected_cell: str | None
+    smtlib_proof: str | None              # for Verified: the unsat query
+    warnings: tuple[str, ...]             # for example cached value differs from recomputed value
+
+def verify_policy(wb, ruleset, policy, solver_factory=default_solver) -> CheckResult: ...
+def verify_defined(wb, ruleset, check, solver_factory=default_solver) -> CheckResult: ...
+def verify_preserved(base_wb, cand_wb, ruleset, target_cell="B19", solver_factory=default_solver) -> CheckResult: ...
+def verify_all(wb, ruleset, solver_factory=default_solver) -> list[CheckResult]: ...
+```
+
+`solver_factory` is a seam. Production code returns a `z3.Solver` with `timeout=3000`. Tests inject a solver that returns `unknown` to exercise that path.
+
+### Component 7: replay.py
+
+Replay is two separate steps that run after the verdict is computed: (1) evaluate the report cells at the witness inputs with the compiler, (2) compare each available evaluation with Calc. The report cells are B18, B19, B20, B21, B22, and B24.
+
+```python
+REPORT_CELLS = ("B18", "B19", "B20", "B21", "B22", "B24")
+
+@dataclass(frozen=True)
+class CellEvaluation:
+    cell: str
+    status: Literal["available", "unavailable"]
+    value: Fraction | bool | None         # exact value when available and defined
+    defined: bool | None                  # False means an Excel error at the witness inputs
+    reason: str | None                    # required when unavailable (unsupported, circular, ...)
+
+@dataclass(frozen=True)
+class CellComparison:
+    cell: str
+    evaluation: CellEvaluation
+    calc_value: Fraction | float | bool | ErrorValue | None
+    outcome: Literal["match", "mismatch", "z3_unavailable", "calc_unavailable"]
+    in_policy_cone: bool                  # cell is in the dependency cone of the checked policy or check
+    reason: str | None                    # set for z3_unavailable and calc_unavailable
+
+@dataclass(frozen=True)
+class ReplayResult:
+    witness_path: Path                    # workbook copy with witness inputs
+    recalculated_path: Path | None        # LibreOffice output
+    compared: dict[str, CellComparison]   # one entry per report cell
+    unavailable: tuple[str, ...]          # cells with z3_unavailable or calc_unavailable, each with its reason
+    mismatches: tuple[str, ...]           # cells with outcome mismatch
+    cone_mismatches: tuple[str, ...]      # mismatches with in_policy_cone = True: compiler fault
+
+def evaluate_at_witness(wb: LoadedWorkbook, asts: Mapping[str, Node], inputs: Mapping[str, int | bool],
+                        cells: Sequence[str] = REPORT_CELLS) -> dict[str, CellEvaluation]: ...
+def write_witness_copy(src: Path, sheet: str, witness: Witness, dest: Path) -> Path: ...
+def recalc_with_calc(path: Path, out_dir: Path, soffice: str | None = None) -> Path: ...
+def compare_with_calc(evals: Mapping[str, CellEvaluation], recalculated: Path, sheet: str,
+                      policy_cone: frozenset[str]) -> ReplayResult: ...
+```
+
+`evaluate_at_witness` builds each report cell's own cone, compiles it, pins the inputs to the witness values, and reads the exact value and definedness from the model. A report cell whose own cone is unsupported or circular is `unavailable` with that reason. It does not affect other report cells or the verdict. Evaluation is independent of the checked policy's cone: B22 and B24 are evaluated even for the discount policy, whose cone excludes them.
+
+Effect on the verdict:
+- A mismatch or unavailable cell outside the checked policy's cone is reported with its reason and never changes that policy's verdict.
+- A mismatch at a cell inside the cone (`cone_mismatches` non-empty) means the compiled model disagrees with Calc on a cell the verdict depends on. This is a compiler fault, so the verdict is replaced with Unable to verify, the reason names the cell and both values, and the original verdict and witness are kept in the result for diagnosis.
+- An unavailable cell inside the cone cannot occur, because an unsupported or circular cone already returned Unable to verify before replay.
+- WHEN Calc is missing, every cell is `calc_unavailable` and the verdict is unchanged.
+
+### Component 8: display.py and cli.py
+
+```python
+def format_cents(v: Fraction) -> str: ...         # Fraction(5500) -> "$55.00"
+def format_bp_as_percent(v: Fraction) -> str: ... # Fraction(1120) -> "11.2%"
+
+# python -m backend.compiler verify  --workbook W --ruleset R --out-dir D [--replay]
+# python -m backend.compiler preserve --baseline W1 --candidate W2 --ruleset R
+```
+
+Exit codes: 0 when every check is Verified, 1 when any check is Violation found, 2 when any check is Unable to verify and none is a violation, 64 for usage errors. The command prints a human summary and writes `result.json` to the output directory. When a violation is found, `--out-dir` also receives `<check_id>_witness.xlsx`. With `--replay`, it also receives `<check_id>_recalc.xlsx` and the comparison is printed.
+
+## Data Models
+
+### Result JSON (`result.json`)
+
+```python
+class ResultJson(TypedDict):
+    workbook: dict          # {"name": ..., "sha256": ...}
+    domain: str
+    results: list[dict]     # one CheckResult per check, witness values as exact "num/den" strings plus display text
+```
+
+Validation rules:
+- `verdict` is exactly one of the three product strings.
+- Unable to verify always has a non-empty `reason`. It has `affected_cell` when a cell caused it.
+- Violation found always has a witness whose SMT-LIB query reproduces `sat` when run under the `z3` binary.
+- Exact values are stored as fractions (`"5500"`, `"-1/2"`). Display strings are separate fields.
+
+## Rounding and Numeric Agreement
+
+Representation rules that make Z3 and LibreOffice agree:
+
+1. **Units.** Money is whole cents. Rates are whole basis points. Seats are whole numbers. The fixture contains no percent literals and no dollar literals.
+2. **No rounding functions in this milestone.** ROUND, ROUNDUP, ROUNDDOWN, INT, TRUNC, and CEILING are unsupported. A policy cone containing them returns Unable to verify with that cell named. This is deliberate. Supporting Excel's ROUND (half away from zero, applied to the binary double) in Z3 would need a documented model of double arithmetic that a later milestone can add.
+3. **Z3 side.** Every number is an exact rational. `10000*(10000-4500)/10000` is exactly 5500, `1116*10000/6000` is exactly 1860, and `1221*10000/6105` is exactly 2000. Witness values are stored as `Fraction`.
+4. **Calc side.** Calc uses IEEE doubles. In the fixture the quote is an integer number of cents for every domain point, because the price floor `4884*10000/8000` is exactly 6105 and the other quote values are `10000 − d` for integer `d`. Calc's division is correctly rounded, so any quotient that is an integer (B20 = 4500, B21 = 2000) is computed exactly.
+5. **Boundary comparisons.** For non-integer quotients such as B21 at a quote of 6500 (2486.1538… bp), Z3 and Calc can disagree only if the true value lies within double rounding error (about 1e-12) of the threshold without equaling it. For integer cent quotes `p` and an integer threshold `T`, a non-equal margin differs from `T` by at least `1/p`, which is at least 1e-4. Agreement follows. This guarantee holds only while quotes are whole cents. If a workbook edit makes quotes fractional, the compiler adds a warning "quotes may be fractional cents; Calc replay is approximate".
+6. **Replay comparison.** A Z3 value that is an integer must equal the Calc value exactly. Other values match within a relative tolerance of 1e-9. A Calc error (`#DIV/0!`) matches a Z3 undefined value.
+7. **Display only.** Percentages are `bp / 100`, rounded half-up to one decimal place with `Decimal`, so 1120 bp shows 11.2%, 1860 bp shows 18.6%, 2000 bp shows 20.0%, 4500 bp shows 45.0%. Cents are shown as dollars with two decimals (6105 → $61.05). Rounded values are never fed back into any check or comparison.
+
+## Algorithmic Pseudocode
+
+### Check driver
+
+```pascal
+ALGORITHM verifyPolicy(wb, ruleset, policy)
+INPUT: loaded workbook, ruleset, one policy
+OUTPUT: CheckResult
+
+BEGIN
+  asts ← parseAllFormulas(wb)
+  graph ← buildGraph(wb, asts)
+  targets ← {policy.target} ∪ cellsIn(policy.threshold)
+  cone ← coneOf(graph, targets, ruleset.inputCells)
+
+  IF cone.unsupported ≠ ∅ THEN
+    RETURN unable(reason ← cone.unsupported[0].reason, cell ← cone.unsupported[0].cell)
+  END IF
+  IF cone.cycles ≠ ∅ THEN
+    RETURN unable(reason ← "circular reference", cell ← first cell of cone.cycles[0])
+  END IF
+  IF inputCellHasFormula(wb, ruleset) THEN
+    RETURN unable(reason ← "input cell is not a literal", cell ← that cell)
+  END IF
+
+  IF domainIsEmpty(ruleset.inputs) THEN
+    RETURN unable(reason ← "empty domain")
+  END IF
+
+  compiled ← compileCone(wb, asts, cone, ruleset.inputs)
+  S ← newSolver(timeout ← 3000 ms)
+  S.add(compiled.assertions ∪ domainConstraints)
+
+  status ← S.check()                                  // domain satisfiability
+  IF status = unsat THEN RETURN unable("empty domain")
+  IF status = unknown THEN RETURN unable("solver unknown: " + S.reason_unknown())
+
+  violation ← NOT(definedTarget AND definedThreshold AND comparison(target, threshold))
+  RETURN findMinimalWitness(S, compiled, ruleset, violation)
+END
+```
+
+**Preconditions:**
+- `wb` loaded successfully and sheet exists.
+- Ruleset passed `validate_ruleset`.
+
+**Postconditions:**
+- Verdict is exactly one of the three terms.
+- Unable to verify carries a reason.
+- Verified is returned only when the domain is satisfiable and `violation` is unsat for the whole domain.
+- Target definedness is part of `violation`, so a target that can be undefined is never Verified.
+
+### Minimal witness search
+
+```pascal
+ALGORITHM findMinimalWitness(S, compiled, ruleset, violation)
+INPUT: solver holding cell definitions and domain, violation formula
+OUTPUT: CheckResult
+
+BEGIN
+  m ← minimizedInput(ruleset)                         // B4, range [lo, hi]
+  lo ← m.min
+  hi ← m.max
+
+  S.push(); S.add(violation)
+  status ← S.check()                                  // any violation in the full domain?
+  proofText ← S.to_smt2()                             // capture BEFORE the pop; used as the proof when unsat
+  reasonText ← IF status = unknown THEN S.reason_unknown() ELSE null   // read BEFORE the pop
+  IF status = sat THEN
+    // Save the original SAT model and its exact input values as soon as the first query succeeds.
+    M ← S.model()
+    saved ← SavedSat(inputs ← exactInputValues(M), cells ← exactCellValues(M))
+  END IF
+  S.pop()
+
+  IF status = unsat THEN RETURN verified(proof ← proofText)
+  IF status = unknown THEN RETURN unable("solver unknown: " + reasonText)
+
+  // Build the Witness_Query from the saved values. No solver check is needed:
+  // the saved inputs already satisfied cell definitions, domain, and violation in the first query.
+  savedQuery ← renderPinnedQuery(compiled.assertions, domainConstraints, violation, saved.inputs)
+  original ← Witness(saved.inputs, saved.cells, minimal ← false, smtlib_witness ← savedQuery, smtlib_below ← null)
+
+  // From here on, every query run after the first sat is guarded. When one returns unknown,
+  // its reason is read before its scope is popped, and the result is `original`
+  // with minimal ← false and that reason as the Minimality_Reason.
+  // Invariant: a violation exists with m ≤ hi; none exists with m < lo
+  WHILE lo < hi DO
+    mid ← (lo + hi) DIV 2
+    S.push(); S.add(violation); S.add(m ≤ mid)
+    status ← S.check()
+    reasonText ← IF status = unknown THEN S.reason_unknown() ELSE null   // read BEFORE the pop
+    S.pop()
+
+    IF status = sat THEN
+      hi ← mid
+    ELSE IF status = unsat THEN
+      lo ← mid + 1
+    ELSE
+      RETURN unprovenResult(original, reason ← "solver unknown on m ≤ " + mid + ": " + reasonText)
+    END IF
+  END WHILE
+
+  // lo = smallest seat count with a violation
+  fixed ← [m = lo]
+  FOR each other input v IN ruleset order DO
+    FOR each value x IN ascending order of v's domain DO       // FALSE before TRUE
+      S.push(); S.add(violation); S.add(fixed); S.add(v = x)
+      status ← S.check()
+      reasonText ← IF status = unknown THEN S.reason_unknown() ELSE null   // read BEFORE the pop
+      S.pop()
+      IF status = sat THEN
+        fixed ← fixed ∪ [v = x]
+        BREAK
+      END IF
+      IF status = unknown THEN
+        RETURN unprovenResult(original, reason ← "solver unknown fixing " + v + " = " + x + ": " + reasonText)
+      END IF
+    END FOR
+  END FOR
+
+  // All inputs are fixed. Build the final Witness_Query as text from the fixed values.
+  finalInputs ← valuesOf(fixed)
+  finalQuery ← renderPinnedQuery(compiled.assertions, domainConstraints, violation, finalInputs)
+
+  // Re-solve with the pinned inputs only to read exact cell values from a model.
+  S.push(); S.add(violation); pin every input in finalInputs
+  status ← S.check()
+  reasonText ← IF status = unknown THEN S.reason_unknown() ELSE null     // read BEFORE the pop
+  IF status = sat THEN finalCells ← exactCellValues(S.model()) END IF
+  S.pop()
+  IF status ≠ sat THEN
+    RETURN unprovenResult(original, reason ← "pinned witness query returned " + status + ": " + reasonText)
+  END IF
+
+  IF lo = m.min THEN
+    below ← null                                      // nothing below the domain minimum
+  ELSE
+    S.push(); S.add(violation); S.add(m ≤ lo − 1)
+    status ← S.check()
+    below ← S.to_smt2()                               // capture BEFORE the pop
+    reasonText ← IF status = unknown THEN S.reason_unknown() ELSE null   // read BEFORE the pop
+    S.pop()
+    IF status = unknown THEN
+      RETURN unprovenResult(original, reason ← "solver unknown on below-witness query: " + reasonText)
+    END IF
+    IF status ≠ unsat THEN
+      RETURN unprovenResult(original, reason ← "below-witness query returned " + status)
+    END IF
+  END IF
+  RETURN violationResult(witness ← Witness(finalInputs, finalCells, smtlib_witness ← finalQuery), minimal ← true, smtlib_below ← below)
+END
+
+ALGORITHM unprovenResult(original, reason)
+BEGIN
+  // original.inputs, original.cells, and original.smtlib_witness are the saved first-sat values.
+  RETURN violationResult(witness ← original, minimal ← false, minimality_reason ← reason, smtlib_below ← null)
+END
+
+ALGORITHM renderPinnedQuery(assertions, domain, violation, inputValues)
+BEGIN
+  // Text construction only. No check() is run and no model is read.
+  T ← newSolver()                                     // throwaway, never checked
+  T.add(assertions ∪ domain ∪ [violation])
+  FOR each input v IN inputValues DO T.add(v = inputValues[v]) END FOR   // exact saved values
+  RETURN T.to_smt2()
+END
+```
+
+**Preconditions:**
+- Domain is satisfiable.
+- `violation` mentions only compiled cells and domain inputs.
+
+**Postconditions:**
+- On `minimal = true`, no domain point with a smaller minimized input violates the policy, and among points with that seat count, the Boolean inputs are the lexicographically smallest violating combination (FALSE before TRUE, in ruleset order).
+- The returned witness satisfies the `violation` formula exactly.
+- `smtlib_witness` contains the cell definitions, the domain, the violation, and one equality per input pinned to the returned value. It is rendered as text from the saved values and the compiled assertions, so it does not depend on a second successful solver check. A fresh Z3 solver loading it returns sat.
+- The original SAT model's inputs and cell values are saved as soon as the first violation query returns sat, before any other query runs, and are never mutated.
+- When `minimal = true` and the witness is above the domain minimum, `smtlib_below` contains the cell definitions, the domain, the violation, and `m ≤ witness − 1`. A fresh Z3 solver loading it returns unsat.
+- The Below_Witness_Query and proof text are taken from the solver after the query's `check()` and before the matching `pop()`. Taking them after the pop would drop the scoped assertions and export the wrong query.
+- `reason_unknown()` is read after the query's `check()` and before the matching `pop()` for every query. Reading it after the pop can return the reason of a different query.
+- When any query after the first sat returns unknown (binary search, Boolean fixing, the pinned re-solve, or the below-witness query), the result is Violation found with the saved witness (inputs, model values, and its Witness_Query), `minimal = false`, `smtlib_below = None`, and `minimality_reason` naming the query and the captured solver reason. The report states "violation found, not proven minimal".
+- At most `ceil(log2(hi − lo + 1)) + 3 + (number of other inputs × domain size)` solver queries, which is about 22 for the demo domain (one initial check, one pinned re-solve for cell values, one below-witness check, plus minimization).
+
+**Loop Invariants:**
+- Binary search: a violation exists with `m ≤ hi` and none with `m ≤ lo − 1`.
+- Lexicographic fixing: `violation ∧ fixed` is satisfiable.
+- `original` is unchanged throughout minimization.
+
+### Division check (`verifyDefined`)
+
+```pascal
+ALGORITHM verifyDefined(wb, ruleset, check)
+BEGIN
+  // Same as verifyPolicy with: violation ← NOT defined(check.target)
+  // Witness kind is target_undefined.
+END
+```
+
+For `=100/(B4-250)`, `defined(B24)` is `B4 − 250 ≠ 0`, so the smallest violating seat count is 250 and the flags are FALSE, FALSE. For `=IF(B4=250,0,100/(B4-250))`, `defined(B24)` is `If(B4 = 250, true, B4 − 250 ≠ 0)`, which is a tautology, so the query is unsat and the verdict is Verified.
+
+### Price preservation (`verifyPreserved`)
+
+```pascal
+ALGORITHM verifyPreserved(base, cand, ruleset)
+BEGIN
+  compile base with prefix "base_" and cand with prefix "cand_", sharing input constants
+  bothOK ← defined(base.B19) AND policyHolds(base, discount_cap) AND policyHolds(base, margin_floor)
+  violation ← bothOK AND NOT(defined(cand.B19) AND cand.B19 = base.B19)
+  // Verified means every deal that already satisfied both policies keeps its quoted price
+  run the same minimal-witness search with this violation
+END
+```
+
+**Postconditions:**
+- Verified means no domain deal that satisfied both policies in the baseline has a different quoted price in the candidate.
+- A Violation found witness is a compliant baseline deal whose quote changed.
+
+### Replay
+
+```pascal
+ALGORITHM replayWitness(src, sheet, witness, outDir)
+BEGIN
+  copy ← loadWithOpenpyxl(src)                        // formulas preserved
+  copy[sheet][B4] ← witness.B4; copy[sheet][B5] ← witness.B5; copy[sheet][B6] ← witness.B6
+  save copy to outDir/<check_id>_witness.xlsx          // no cached values, so Calc must calculate
+  run soffice --headless --convert-to xlsx --outdir outDir/recalc witness.xlsx
+  values ← read recalculated file with data_only = true
+  // Step 1: compiler evaluation at the witness inputs, independent of the verdict
+  evals ← evaluateAtWitness(wb, asts, witness.inputs, REPORT_CELLS)
+  // Step 2: compare each available evaluation with Calc
+  FOR each cell IN REPORT_CELLS DO
+    IF evals[cell].status = unavailable THEN record z3_unavailable with reason
+    ELSE IF values[cell] is missing THEN record calc_unavailable with reason
+    ELSE compare values[cell] with evals[cell] per the Rounding rules; record match or mismatch
+    END IF
+  END FOR
+  cone_mismatches ← mismatches whose cell ∈ cone of the checked policy
+  IF cone_mismatches ≠ ∅ THEN replace the verdict with Unable to verify (compiler fault, name the cell)
+  RETURN ReplayResult
+END
+```
+
+**Postconditions:**
+- Every report cell has exactly one outcome and a reason when not a match.
+- Cells outside the checked policy's cone never change that policy's verdict.
+- The source workbook bytes and hash are unchanged.
+- The copy differs from the source only in B4, B5, B6 values and in whatever openpyxl normalizes in the synthetic file.
+- If `soffice` is not found, replay returns "replay unavailable: LibreOffice not found" and does not claim a match. The path comes from `PROOFSHEET_SOFFICE` or the `soffice` name on `PATH`.
+
+## Example Usage
+
+```python
+# Original workbook: both policies violated at 101 seats, annual, referral
+#   $ python -m backend.compiler verify --workbook fixtures/pricing_rev1_original.xlsx \
+#       --ruleset fixtures/pricing_ruleset.json --out-dir build/rev1 --replay
+#   discount_cap  Violation found   B4=101 B5=TRUE B6=TRUE   quote $55.00  discount 45.0%  margin 11.2%
+#   margin_floor  Violation found   B4=101 B5=TRUE B6=TRUE   quote $55.00  discount 45.0%  margin 11.2%
+#   no_div_error_B24  Violation found  B4=250 B5=FALSE B6=FALSE  B24 = #DIV/0!
+#   replay: Calc matches Z3 on B18 B19 B20 B21 B22 B24
+
+# Repaired workbook preserves prices of deals that were already compliant
+#   $ python -m backend.compiler preserve --baseline fixtures/pricing_rev1_original.xlsx \
+#       --candidate fixtures/pricing_rev3_repaired.xlsx --ruleset fixtures/pricing_ruleset.json
+#   preserve_B19  Verified for the stated inputs
+```
+
+## Correctness Properties
+
+Each property is universally quantified over the declared domain D = {B4 ∈ [1, 5000], B5, B6 ∈ Bool} unless stated otherwise.
+
+### Property 1: Compiler agrees with oracle
+
+For any supported formula cone and any input assignment in D, the value and definedness of every cell obtained by evaluating the compiled Z3 terms under that assignment equal the value and error status of an independently written Fraction-based evaluator.
+
+**Validates: Requirements 4.1, 4.6, 11.1**
+
+### Property 2: Witness validity
+
+For any `Violation found` result, evaluating the target with the oracle at the witness inputs breaks the policy (or is an Excel error).
+
+**Validates: Requirements 6.1, 6.6**
+
+### Property 3: Witness minimality
+
+For any `Violation found` result with `minimal = true`, the oracle finds no violating point with a smaller minimized input, checked by exhaustive enumeration over the 1–5,000 seats and four flag combinations.
+
+**Validates: Requirements 6.1, 6.2**
+
+### Property 4: Verified soundness
+
+For any `Verified for the stated inputs` result on the fixtures, exhaustive oracle enumeration over all 20,000 domain points finds no violation and no undefined target.
+
+**Validates: Requirements 5.3, 8.1**
+
+### Property 5: Definedness tracking
+
+For any division `a / b`, the compiled definedness is false exactly when `b` evaluates to 0 on the active IF path. A division in an untaken IF branch does not make the cell undefined.
+
+**Validates: Requirements 4.3, 4.4, 7.1, 7.2**
+
+### Property 6: Preservation
+
+For any deal in D that satisfies both policies in revision 1, revision 3's B19 equals revision 1's B19. The same holds for revision 2, so `preserve` from the original to the cap-only revision also returns Verified for the stated inputs.
+
+**Validates: Requirements 8.3, 8.4**
+
+### Property 7: Replay agreement
+
+For any witness and any report cell among B18–B22 and B24 that is available on both sides, the value Calc calculates in the witness copy matches the compiler's evaluation at the witness inputs per the Rounding rules. A cell that is unavailable on either side is reported individually with a reason and is not counted as a match.
+
+**Validates: Requirements 9.3, 9.4, 9.6, 9.7, 9.8, 9.9, 9.10, 9.11**
+
+### Property 8: Edit sensitivity
+
+For any edit to a cell in a policy's cone that changes the oracle-evaluated failing set of that policy (the set of domain points at which the policy is violated or its target is undefined), the compiled result set changes: the failing set, the smallest witness, or the proof (verified versus a violation) differs. The verdict alone can stay the same. For any edit that leaves the oracle failing set unchanged, the witness is unchanged. An edit to a cell outside the cone leaves that policy's result set unchanged.
+
+Concrete cases:
+- Original to cap-only, discount policy: Violation found (101, TRUE, TRUE) becomes Verified. The failing set goes from 4900 points to empty.
+- Original to `pricing_rev1b_threshold150.xlsx`, both policies: Violation found in both. The witness changes from 101, TRUE, TRUE to 151, TRUE, TRUE, and the failing set shrinks from 4900 to 4850 points. The verdict does not change.
+
+**Validates: Requirements 4.6, 11.4, 11.8, 11.9**
+
+### Property 11: Exported query fidelity
+
+For any result with a witness, loading `smtlib_witness` into a fresh Z3 solver returns sat, and every input equality in the text equals the returned witness input. The text is rendered from saved input values and the compiled assertions, so this holds even when no later solver query succeeded. When `minimal = true` and the witness is above the domain minimum, loading `smtlib_below` into a fresh solver returns unsat. For any Verified result, loading `smtlib_proof` returns unsat. When `minimal = false`, the returned witness is the original saved SAT witness, its `smtlib_witness` replays as sat, `smtlib_below` is absent, and `minimality_reason` is non-empty and holds the solver reason read before the failing query's scope was popped. This holds wherever the unknown occurs after the first sat: binary search, Boolean fixing, the pinned re-solve, or the below-witness query.
+
+**Validates: Requirements 4.7, 6.7, 6.8, 6.9, 6.10**
+
+### Property 12: Replay independence
+
+For any witness, changing the replay outcome of a report cell outside the checked policy's cone (mismatch or unavailable) leaves that policy's verdict, witness, and proof unchanged.
+
+**Validates: Requirements 9.10, 9.11, 3.5**
+
+### Property 9: Unable to verify completeness
+
+For any unsupported construct, cycle, empty domain, or solver `unknown` in a check's cone, the verdict is Unable to verify with a non-empty reason. It is never Verified.
+
+**Validates: Requirements 3.2, 3.3, 5.4**
+
+### Property 10: Source immutability
+
+For any run, the SHA-256 of the input workbook file before and after is identical.
+
+**Validates: Requirements 2.6, 9.2**
+
+## Error Handling
+
+| Scenario | Condition | Response | Recovery |
+|---|---|---|---|
+| Unsupported formula | Cone contains a function, operator, range, text, or other-sheet reference outside the grammar | Unable to verify, reason names the construct, `affected_cell` set | Checks with independent cones still run |
+| Circular reference | Cycle inside the cone | Unable to verify, reason "circular reference", first cell in the cycle shown | None needed. The user fixes the workbook. |
+| Empty domain | `min > max`, or the domain query is unsat | Unable to verify, reason "empty domain" | None |
+| Solver unknown or timeout | Query exceeds 3 s or returns `unknown` | Unable to verify with `reason_unknown()` text. If a violation was already found, Violation found with `minimal = false`. | Re-run with the same query via SMT-LIB |
+| Input cell holds a formula or wrong type | Mapped input is not a literal of the declared kind | Unable to verify, reason names the cell | None |
+| Missing sheet or invalid file | Load failure | CLI exits 64 with message | None |
+| Stale cache | Recomputed baseline value differs from cached value | Warning in the result. Verdict is unaffected, because verdicts use formulas. | User recalculates in Excel |
+| LibreOffice missing | `soffice` not found | Replay reports unavailable, verdicts still emitted | Set `PROOFSHEET_SOFFICE` |
+| LibreOffice mismatch outside the policy cone | Calc value differs from the compiler's evaluation of a report cell the policy does not depend on | Cell reported as mismatch with both values. Verdict unchanged. | Investigate with the SMT-LIB query |
+| LibreOffice mismatch inside the policy cone | Calc value differs on a cell the verdict depends on | Compiler fault: verdict becomes Unable to verify, reason names the cell and both values, original verdict and witness retained in `result.json`. The CLI exit code is computed from the final verdict (2 unless another check is Violation found, which gives 1) | Fix the compiler, re-run |
+| Report cell unavailable | A report cell's own cone is unsupported or circular, or Calc has no value | Cell listed as unavailable with its reason. Other cells still compared. | None for the verdict |
+| Solver unknown during minimization | A query after the first sat returns unknown | Violation found with the original saved witness, `minimal = false`, and `minimality_reason` holding `reason_unknown()` read before that query's scope was popped | Re-run the exported queries with a longer timeout |
+| Solver unknown during final witness handling | The pinned re-solve or the below-witness query returns unknown | Same as above. The saved witness and its Witness_Query (rendered from saved values, replays sat) are returned, `smtlib_below = None` | Re-run the exported Witness_Query with a longer timeout |
+
+## Testing Strategy
+
+### Unit testing
+
+- Parser: precedence, unary minus, `$B$4`, `Pricing!B4`, IF with two and three arguments, MIN/MAX arities, and every unsupported shape (range, `^`, `%`, `&`, string, `SUM`, `ROUND`, other-sheet reference).
+- Dependency graph: cone ordering, cycle detection, independence of B24 from B19.
+- Compiler: each construct from the compilation table, and branch-aware definedness for the guarded and unguarded division.
+- Verification: the full verdict matrix above, empty domain, solver `unknown` via the injected solver, edit sensitivity, and independent checks still running when another cone is unsupported.
+- Display: `$55.00`, `$61.05`, `11.2%`, `18.6%`, `20.0%`, `45.0%`.
+- Exported SMT-LIB replay (fresh `z3.Solver`, no reuse of the verifier's solver, text parsed with `from_string`):
+  - Revision 1, both policies: `smtlib_witness` is sat and pins B4 = 101, B5 = TRUE, B6 = TRUE. `smtlib_below` (B4 ≤ 100) is unsat.
+  - Revision 1b, both policies: `smtlib_witness` is sat and pins 151, TRUE, TRUE. `smtlib_below` (B4 ≤ 150) is unsat. Pinning revision 1b's cell definitions to the revision 1 witness (101, TRUE, TRUE) with the violation asserted is unsat.
+  - B24 unguarded: the witness query at 250, FALSE, FALSE is sat, and `smtlib_below` (B4 ≤ 249) is unsat.
+  - Verified results (cap-only discount, repaired margin): `smtlib_proof` is unsat.
+  - Capture scope: a test that a query captured at the final scope contains the violation and the bound assertion (guards against capturing after the pop).
+- Unknown during minimization: an injected solver returns unknown on the second query after the first sat. The result is Violation found with the original witness, `minimal = false`, a non-empty `minimality_reason`, `smtlib_below = None`, and `smtlib_witness` replays as sat.
+- Unknown during final witness handling: an injected solver answers every query through minimization, then returns unknown on the pinned re-solve (run 1), and in a second run on the below-witness query (run 2). In both runs the result is Violation found with the saved first-sat witness inputs and values, a `smtlib_witness` that loads into a fresh solver and returns sat and pins the saved inputs, `minimal = false`, `smtlib_below = None`, and a non-empty `minimality_reason` equal to the injected `reason_unknown()` text. The injected solver records the scope depth at which `reason_unknown()` is called and the test asserts the call happened before the matching `pop()`. A further test makes the first sat model differ from the final minimized witness (for example first sat at 3,000 seats) and confirms the returned witness is the saved one, not a recomputed one.
+- Replay evaluation: evaluate B18–B22 and B24 at 101, TRUE, TRUE and expect 4500, 5500, 4500, 1120, 555500, and −100/149. A fixture with an unsupported formula in B22 only: the discount policy verdict is unchanged, B22 is reported unavailable with its reason, and the other cells are still compared. A forced mismatch injected at B21 for the margin policy changes its verdict to Unable to verify. The same forced mismatch for the discount policy only reports the mismatch.
+- Edit sensitivity: original to `pricing_rev1b_threshold150.xlsx` gives the same Violation found verdicts for both policies, witness 101 → 151, failing sets of 4900 → 4850 points, and quotes at the witness of 5500 in both.
+
+### Property-based testing
+
+**Library**: Hypothesis with pytest.
+
+- Generate random supported formula trees over a small set of cells and compare the Z3 evaluation under random inputs against the independent oracle (Property 1, 5).
+- Draw random inputs from D and assert the policy outcome from the oracle matches the verdict implied by the witness (Properties 2, 6).
+- Exhaustive tests over all 20,000 domain points for each fixture establish minimality and verified soundness (Properties 3, 4, 6).
+
+The oracle lives in `backend/tests/oracle.py`. It is written separately from `backend/compiler/` and does not import it. It reads formulas through its own small evaluator.
+
+### Integration testing
+
+- LibreOffice replay tests run `soffice --headless` on witness copies for the 100/101 seat transition and the 250-seat division case. They are marked `integration` and are reported as skipped, never as passed, when LibreOffice is absent.
+- A fixture-generation test checks that the committed `.xlsx` files contain the exact formulas listed above and cached values for the baseline scenario.
+- CLI tests check exit codes and the JSON result shape.
+
+## Performance Considerations
+
+The target cone has under 10 cells and the domain has 20,000 points. Each query involves a few `ite` terms over one integer and two Booleans, so queries finish far under the 3 s timeout. The minimal witness search costs about 13 binary-search queries, plus up to 4 for the flags. Each policy compiles only its own cone.
+
+## Security Considerations
+
+- The CLI reads local files only. It never executes workbook content. openpyxl does not evaluate formulas, and formulas are parsed as text.
+- The `soffice` call uses an argument list, never a shell string, and writes only to the output directory. A fresh LibreOffice user profile directory (`-env:UserInstallation`) isolates it from the user's profile.
+- Witness copies never overwrite the source file. The output path must differ from the input path.
+- No credentials are used in this milestone. OpenAI access arrives with a later spec and will read server-side environment variables.
+
+## Dependencies
+
+- Python 3.12, `z3-solver`, `openpyxl`, `pytest`, `hypothesis`
+- LibreOffice Calc (`soffice`) for replay and integration tests, an external tool and optional at runtime
+- No network access required
