@@ -58,24 +58,26 @@ Three themes from the revised design run through the plan:
     - Add regressions for blank and literal handling: a blank mapped input is listed in `absent`, stays in `order` as a leaf, and blocks; an absent target gives `order == (target,)` and `absent == (target,)`; an ordinary blank dependency is listed in `empty`, is counted as 0, and does not block; a text literal in an inactive IF branch is listed in `missing` and blocks under the conservative rule
     - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5_
 
-- [ ] 4. Z3 compilation
-  - [ ] 4.1 Implement the independent oracle `backend/tests/oracle.py`
+- [x] 4. Z3 compilation
+  - [x] 4.1 Implement the independent oracle `backend/tests/oracle.py`
     - Write a Fraction-based evaluator with its own small formula reader that does not import `backend/compiler`
     - _Requirements: 11.1_
-  - [ ] 4.2 Implement `backend/compiler/z3_compile.py`
-    - Compile cones into `Term(value, defined, sort)`, exact rationals, integer seats, Boolean flags, per-cell constants with definedness, branch-aware IF, division definedness, and a prefix option for compiling two workbooks over shared inputs
+  - [x] 4.2 Implement `backend/compiler/z3_compile.py`
+    - Compile cones into `Term(value, defined, sort)`, exact rationals, integer seats, Boolean flags, per-cell constants with definedness, branch-aware IF, division definedness, and a required keyword-only nonempty `namespace` argument for `compile_cone` (formula symbols `cell__{namespace}__{ref}` and `def__{namespace}__{ref}`, mapped inputs B4, B5, B6 shared) so two workbooks compile over shared inputs
+    - Make `evaluate_at` validate that the supplied values cover exactly the declared input cells, that an int input is a Python `int` and not a `bool`, that a bool input is a Python `bool` and not an `int`, and that int inputs lie within their bounds
+    - Make unary plus preserve the operand's value, sort, and definedness, and unary minus numeric (a Bool operand coerces to 1 or 0)
     - Add a `capture_query(solver)` helper that returns SMT-LIB text of every active scope, to be called after `check()` and before `pop()`
     - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7_
-  - [ ] 4.3 Write unit tests for each compilation rule
+  - [x] 4.3 Write unit tests for each compilation rule
     - Cover arithmetic, comparisons, IF with a taken and an untaken division, MIN and MAX error propagation, Boolean/number mismatch unsupported, and exact value of `1221*10000/6105`
     - _Requirements: 4.1, 4.3, 4.4, 4.5_
-  - [ ] 4.4 Write property test for compiler against oracle
+  - [x] 4.4 Write property test for compiler against oracle
     - **Property 1: Compiler agrees with oracle**
     - **Validates: Requirements 4.1, 4.6, 11.1, 11.2**
-  - [ ] 4.5 Write property test for definedness tracking
+  - [x] 4.5 Write property test for definedness tracking
     - **Property 5: Definedness tracking**
     - **Validates: Requirements 4.3, 4.4, 7.1, 7.2**
-  - [ ] 4.6 Write tests for SMT-LIB capture scope in `backend/tests/test_capture_scope.py`
+  - [x] 4.6 Write tests for SMT-LIB capture scope in `backend/tests/test_capture_scope.py`
     - Push a scope, add a violation and a bound, check, and confirm `capture_query` output contains both assertions
     - Confirm that text captured after the pop lacks them, and that the test fails on such a capture
     - _Requirements: 4.7, 11.12_
@@ -88,6 +90,9 @@ Three themes from the revised design run through the plan:
   - [ ] 5.2 Implement `backend/compiler/verify.py` verdict driver
     - Implement `verify_policy` and `verify_defined` with domain satisfiability, three-second timeout, solver factory seam, and the three verdicts with reasons and affected cells
     - Include workbook SHA-256, rule, domain text, and for Verified results the proof query (the violation condition, unsat), captured before its scope is popped
+    - Check the base Domain (domain constraints plus compiled assertions, before the violation condition is added) for satisfiability before any policy query. An unsat base yields Unable to verify with reason "empty domain", and Verified is only possible after a sat base check
+    - Treat an undefined target or threshold as an Excel error and never use its numeric value. The policy violation condition is `Not(def_target) ∨ Not(def_threshold) ∨ (def_target ∧ def_threshold ∧ ¬comparison)`, so an unconstrained value of an undefined cell can neither create nor hide a violation. A model with an undefined target or threshold gives Violation found with `violation_kind = target_undefined` and the undefined cell shown (Requirements 5.3, 7.3). A model with both cells defined and a false comparison gives `policy_false`
+    - Record the three-second timeout separately in the result (and later in the Proof Receipt), because captured SMT-LIB text does not carry the solver timeout
     - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 6.9, 7.3_
   - [ ] 5.3 Implement the minimal witness search and query export in `verify.py`
     - Immediately after the first violation query returns sat, and before any other query runs, save the original model's exact input values and exact cone cell values in a `SavedSat` record that is never mutated afterwards
@@ -99,7 +104,9 @@ Three themes from the revised design run through the plan:
     - On unknown from any of those queries, return "Violation found" with the saved witness (inputs, cell values, and its Witness_Query), `minimal = false`, a Minimality_Reason naming the query and the captured solver reason, and no Below_Witness_Query
     - _Requirements: 6.1, 6.2, 6.5, 6.6, 6.7, 6.8, 6.10, 6.11, 6.12, 6.13, 4.7_
   - [ ] 5.4 Implement `verify_preserved` and `verify_all`
-    - Compile baseline and candidate over shared inputs and search for the smallest baseline-compliant deal whose quote changes, reporting both quotes
+    - Compile baseline and candidate with distinct revision namespaces (for example "base" and "cand") over shared input symbols, and reject equal namespaces before compiling
+    - Check the combined base Domain for satisfiability before the violation query, as in task 5.2
+    - Search for the smallest baseline-compliant deal whose quote changes, reporting both quotes
     - _Requirements: 8.3, 8.4, 8.5_
   - [ ] 5.5 Write acceptance tests for the verdict matrix in `backend/tests/test_verdict_matrix.py`
     - Original: both policies violated at 101, TRUE, TRUE with $55.00, 45.0%, 11.2%
@@ -179,6 +186,7 @@ Three themes from the revised design run through the plan:
     - _Requirements: 9.3, 9.4, 9.8, 9.9, 9.10, 9.11, 11.14, 11.15_
   - [ ] 6.9 Write Calc integration tests marked `integration`
     - Replay the original witness (B19 = 5500, B20 = 4500, B21 = 1120), the 100 and 101 seat transition, and the 250-seat division case (error value)
+    - Add a unary-plus case: a derived workbook with `=+B5` in a report cell, replayed with B5 = TRUE, where Calc returns Boolean TRUE and the compiler evaluation (a Bool operand kept as Bool) matches
     - Report as skipped when `soffice` is absent
     - _Requirements: 9.3, 9.4, 9.6, 11.6_
   - [ ] 6.10 Write property test for replay agreement

@@ -266,14 +266,24 @@ class Term:
 
 @dataclass
 class Compiled:
-    solver_assertions: list[z3.BoolRef]   # cell definitions: cell_Bxx == value, def_Bxx == defined
-    cells: dict[str, Term]                # per-cell Terms (value variable, definedness variable)
-    inputs: dict[str, z3.ExprRef]         # Int and Bool constants for B4, B5, B6
+    solver_assertions: list[z3.BoolRef]   # cell definitions: cell__{namespace}__{ref} == value, def__{namespace}__{ref} == defined
+    cells: dict[str, Term]                # per-cell Terms (value symbol, definedness symbol)
+    inputs: dict[str, z3.ExprRef]         # Int and Bool constants for B4, B5, B6, shared across namespaces
 
 def compile_cone(wb: LoadedWorkbook, asts: Mapping[str, Node], cone: ConeReport,
-                 inputs: Sequence[InputSpec], prefix: str = "") -> Compiled: ...
+                 inputs: Sequence[InputSpec], *, namespace: str) -> Compiled: ...
 def domain_constraints(inputs: Sequence[InputSpec], compiled: Compiled) -> list[z3.BoolRef]: ...
+def evaluate_at(compiled: Compiled, target: str, input_values: Mapping[str, int | bool]) -> Fraction | bool | None: ...
 ```
+
+`namespace` is a required, keyword-only, nonempty string. Omitting it or passing an empty string raises an error, so two compilations can never silently share cell symbols.
+
+Naming scheme:
+- Formula-cell value symbol: `cell__{namespace}__{ref}` (for example `cell__rev1__B19`).
+- Formula-cell definedness symbol: `def__{namespace}__{ref}` (for example `def__rev1__B19`).
+- Mapped input symbols (`B4`, `B5`, `B6`) carry no namespace. Two compilations over the same inputs therefore share them, which is what lets the preservation check compare two revisions at the same deal.
+
+`evaluate_at` returns the exact value of one compiled cell at the given input values when the cell is defined, and None when it is undefined. It validates the values before evaluating: the keys must be exactly the declared input cells (no missing and no extra keys), an `int` input must hold a Python `int` that is not a `bool`, a `bool` input must hold a Python `bool` (an `int` such as 1 is rejected), and an `int` input must lie within its declared bounds. A violation raises an error and no evaluation happens.
 
 Compilation rules:
 
@@ -284,14 +294,16 @@ Compilation rules:
 | Input cell (int) | `ToReal(Int const)` | true |
 | Input cell (bool) | Bool const | true |
 | Other literal cell | constant of its exact value | true |
-| Formula cell | fresh Real/Bool const `cell_X`, asserted equal to its expression; `def_X` asserted equal to its definedness | `def_X` |
+| Formula cell | fresh Real/Bool const `cell__{namespace}__{ref}`, asserted equal to its expression; `def__{namespace}__{ref}` asserted equal to its definedness | `def__{namespace}__{ref}` |
+| Unary `+a` | operand unchanged: same value, same sort (a Bool stays Bool), same definedness | `da` |
+| Unary `-a` | numeric negation (a Bool operand coerces to 1 or 0); result sort is `num` | `da` |
 | `a + b`, `a - b`, `a * b` | arithmetic on Reals (Bool operands coerce to 1 or 0) | `da ∧ db` |
 | `a / b` | `a / b` | `da ∧ db ∧ b ≠ 0` |
 | Comparison | Real comparison, Bool result; Bool vs number is unsupported | `da ∧ db` |
 | `IF(c, t, e)` | `If(c, t, e)`; a numeric condition is coerced as `≠ 0` | `dc ∧ If(c, dt, de)` |
 | `MIN(a,b,…)`, `MAX(a,b,…)` | nested `If` | conjunction of all argument definedness |
 
-Using fresh named constants per cell keeps the SMT-LIB output readable and lets the model give a value for every cell on the witness path. A cell is "defined across the domain" when `def_X` holds for every domain point. The `prefix` argument namespaces the cells of a second workbook so the preservation check can compile both revisions over shared input constants.
+Using fresh named constants per cell keeps the SMT-LIB output readable and lets the model give a value for every cell on the witness path. A cell is "defined across the domain" when its `def__{namespace}__{ref}` symbol holds for every domain point. The `namespace` argument separates the cells of each compiled workbook so the preservation check can compile two revisions over shared input symbols.
 
 ### Component 5: ruleset.py
 
@@ -487,7 +499,7 @@ BEGIN
 
   // (d) Only now compile and solve. Blank dependencies (report.empty) compile as the constant 0.
   cone ← union of the reports' cells in dependency-first order
-  compiled ← compileCone(wb, asts, cone, ruleset.inputs)
+  compiled ← compileCone(wb, asts, cone, ruleset.inputs, namespace ← "policy")
   S ← newSolver(timeout ← 3000 ms)
   S.add(compiled.assertions ∪ domainConstraints)
 
@@ -495,7 +507,15 @@ BEGIN
   IF status = unsat THEN RETURN unable("empty domain")
   IF status = unknown THEN RETURN unable("solver unknown: " + S.reason_unknown())
 
-  violation ← NOT(definedTarget AND definedThreshold AND comparison(target, threshold))
+  // An undefined cell is an Excel error. Its numeric value is never used: the value of an
+  // undefined cell is unconstrained in the model and must neither create nor hide a violation.
+  violation ← NOT(definedTarget) OR NOT(definedThreshold)
+              OR (definedTarget AND definedThreshold AND NOT comparison(target, threshold))
+  // Reporting: a model with an undefined target or threshold gives Violation found with
+  // violation_kind = target_undefined and the undefined cell shown (Requirement 7.3).
+  // A model with both cells defined and the comparison false gives violation_kind = policy_false.
+  // The domain-satisfiability check above ran on the domain and compiled assertions only,
+  // so Verified is reachable only after that check returned sat.
   RETURN findMinimalWitness(S, compiled, ruleset, violation)
 END
 ```
@@ -673,7 +693,10 @@ BEGIN
   the B19 target and for both policies' targets and cell thresholds in base;
   a blocker or invalid mapped input in either workbook returns Unable to verify
   naming the workbook (base or candidate), the first blocker, and the reason
-  compile base with prefix "base_" and cand with prefix "cand_", sharing input constants
+  REQUIRE the two namespaces differ (for example "base" and "cand"); equal namespaces are rejected
+  compile base with namespace "base" and cand with namespace "cand", sharing the mapped input symbols
+  check base domain satisfiability (domain constraints and both compiled assertion sets, before the violation);
+    unsat gives Unable to verify (empty domain)
   bothOK ← defined(base.B19) AND policyHolds(base, discount_cap) AND policyHolds(base, margin_floor)
   violation ← bothOK AND NOT(defined(cand.B19) AND cand.B19 = base.B19)
   // Verified means every deal that already satisfied both policies keeps its quoted price

@@ -1,5 +1,10 @@
 {
-  "pbtResults": {},
+  "pbtResults": {
+    "4.5 Write property test for definedness tracking": {
+      "status": "passed",
+      "lastRunTimestamp": 1796332036797
+    }
+  },
   "executionHistory": {
     "1.1 Create the backend package skeleton and test configuration": [
       {
@@ -252,6 +257,115 @@
         "executionId": "033b745c-07e7-407d-9273-a17ccfd68275",
         "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
         "timestamp": 1796330602805
+      }
+    ],
+    "4.1 Implement the independent oracle `backend/tests/oracle.py`": [
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796331728270
+      },
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796331884835
+      },
+      {
+        "executionId": "74914d57-1986-4667-8621-91a7442e00c0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332593585
+      },
+      {
+        "executionId": "74914d57-1986-4667-8621-91a7442e00c0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332757983
+      }
+    ],
+    "4.2 Implement `backend/compiler/z3_compile.py`": [
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796331728314
+      },
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796331885071
+      },
+      {
+        "executionId": "74914d57-1986-4667-8621-91a7442e00c0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332593561
+      },
+      {
+        "executionId": "74914d57-1986-4667-8621-91a7442e00c0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332758016
+      }
+    ],
+    "4.3 Write unit tests for each compilation rule": [
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796331892583
+      },
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332356479
+      }
+    ],
+    "4.4 Write property test for compiler against oracle": [
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796331893583
+      },
+      {
+        "executionId": "74914d57-1986-4667-8621-91a7442e00c0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332593513
+      },
+      {
+        "executionId": "74914d57-1986-4667-8621-91a7442e00c0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332758594
+      },
+      {
+        "executionId": "74914d57-1986-4667-8621-91a7442e00c0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332940817
+      }
+    ],
+    "4.5 Write property test for definedness tracking": [
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796331894580
+      },
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332356522
+      }
+    ],
+    "4.6 Write tests for SMT-LIB capture scope in `backend/tests/test_capture_scope.py`": [
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796331895191
+      },
+      {
+        "executionId": "da32fbf2-0de7-4059-ac55-05f69713c836",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332356655
+      }
+    ],
+    "4. Z3 compilation": [
+      {
+        "executionId": "74914d57-1986-4667-8621-91a7442e00c0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796332940844
       }
     ]
   }
