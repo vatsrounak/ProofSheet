@@ -83,7 +83,7 @@ Three themes from the revised design run through the plan:
     - _Requirements: 4.7, 11.12_
 
 - [ ] 5. Policy verification
-  - [ ] 5.1 Implement `backend/compiler/ruleset.py`
+  - [x] 5.1 Implement `backend/compiler/ruleset.py`
     - Load and validate the ruleset: one minimized input, int bounds, input cells are literals of the declared kind, well-formed cell addresses
     - Reject missing (blank) mapped inputs, formula-valued inputs, and literals of the wrong declared type (B4 not a whole number, B5 or B6 not Boolean) before policy verification, each yielding Unable to verify with the affected cell and a reason
     - _Requirements: 10.6, 5.4_

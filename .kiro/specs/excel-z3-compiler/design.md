@@ -142,31 +142,46 @@ B8 to B11 are supported literal cells and are treated as constants. Only cells n
 A hand-written JSON file stands in for the LLM-translated, user-confirmed rule of later specs.
 
 ```python
-class InputSpec(TypedDict):
+@dataclass(frozen=True)
+class InputSpec:
     cell: str                       # "B4"
     kind: Literal["int", "bool"]
     min: int | None                 # int only
     max: int | None                 # int only
     minimize: bool                  # exactly one input is the minimized input (B4)
 
-class PolicySpec(TypedDict):
+@dataclass(frozen=True)
+class PolicySpec:
     id: str                         # "discount_cap"
     description: str
     target: str                     # "B20"
     comparison: Literal["<=", ">=", "<", ">", "="]
-    threshold: str                  # cell reference "B10" or an integer literal string
+    threshold: str                  # validated cell address or integer literal text
 
-class CheckSpec(TypedDict):
+    @property
+    def threshold_cell(self) -> str | None: ...
+
+    @property
+    def threshold_value(self) -> int | None: ...
+
+@dataclass(frozen=True)
+class CheckSpec:
     id: str                         # "no_div_error_B24"
     kind: Literal["defined"]
     target: str                     # "B24": must be defined across the domain
 
-class Ruleset(TypedDict):
+@dataclass(frozen=True)
+class Ruleset:
     sheet: str                      # "Pricing"
-    inputs: list[InputSpec]
-    policies: list[PolicySpec]
-    checks: list[CheckSpec]
+    inputs: tuple[InputSpec, ...]
+    policies: tuple[PolicySpec, ...]
+    checks: tuple[CheckSpec, ...]
+
+    @property
+    def minimized_input(self) -> InputSpec: ...   # the one input with minimize true
 ```
+
+The types are frozen dataclasses with tuple fields, so a loaded ruleset is immutable. A validated `InputSpec` has the attributes `cell`, `kind`, `min`, and `max`, so it satisfies the compiler's attribute-based `InputSpecLike` and can be passed directly to `compile_cone` and `domain_constraints`.
 
 Policies: `discount_cap` is `B20 <= B10`. `margin_floor` is `B21 >= B11`. Check: `no_div_error_B24` targets `B24`. Because the thresholds are cell references, editing B10 or B11 in an uploaded workbook changes the result.
 
@@ -309,10 +324,24 @@ Using fresh named constants per cell keeps the SMT-LIB output readable and lets 
 
 ```python
 def load_ruleset(path: Path) -> Ruleset: ...
-def validate_ruleset(rs: Ruleset, wb: LoadedWorkbook) -> list[str]: ...   # empty list means valid
+def validate_ruleset(rs: Ruleset, wb: LoadedWorkbook) -> list[InputIssue]: ...   # empty list means valid
+
+class RulesetError(ValueError): ...   # raised by load_ruleset; the message names the path and the field
+
+@dataclass(frozen=True)
+class InputIssue:
+    cell: str | None     # None for a sheet mismatch
+    reason: str
+    # str(issue) is "B4: reason", or the reason alone when cell is None
 ```
 
-Validation covers: exactly one `minimize` input; int inputs have `min` and `max`; every referenced cell address is well formed; an `int` input cell is a whole-number literal and a `bool` input cell is a Boolean literal in the workbook. Validation rejects missing (blank) mapped inputs, formula-valued inputs, and literals of the wrong declared type (for example B4 not a whole number, or B5 or B6 not Boolean). It runs as step (a) of the check driver, before any cone, compilation, or solver query. Each rejection returns Unable to verify with the affected cell and a reason. Structural ruleset errors (the first four) are ruleset errors reported by the loader. The workbook-dependent mapped-input checks produce a verdict. A domain with `min > max` is not a validation error. It becomes the verdict Unable to verify with reason "empty domain", so the check reports it as a verdict.
+`load_ruleset` raises `RulesetError` for structural problems, including unreadable files, invalid JSON, duplicate JSON keys, unknown or missing fields, and invalid field values. It requires exactly one minimized integer input and integer bounds for each integer input. Errors identify the ruleset file, the reason, and the offending field where applicable. The loader validates cell addresses against the Excel grid and checks row length before converting the row number.
+
+The loader validates threshold text and stores it as a string. An integer literal may have a leading minus sign and up to 18 decimal digits. Leading zeros are rejected. The verifier reads `policy.threshold_cell` for a cell reference or `policy.threshold_value` for the exact integer. A zero threshold is valid, so use `is not None` to distinguish it from an absent literal.
+
+A sheet mismatch between the ruleset and the workbook produces exactly one issue with `cell=None`, and no cell checks run. The verifier (Component 6, step (a) of the check driver) turns the first issue into Unable to verify, using `issue.cell` as the affected cell (None for a sheet mismatch) and `issue.reason` as the reason.
+
+`validate_ruleset` checks mapped inputs against the workbook snapshot. Missing or blank inputs, formula-valued inputs, and literals of the wrong declared type each produce an `InputIssue`. An integer input requires a whole-number literal and a Boolean input requires a Boolean literal. The verifier runs these checks before building cones or querying Z3. Structurally valid bounds with `min > max` reach the verifier, which reports Unable to verify with reason "empty domain".
 
 ### Component 6: verify.py
 
@@ -458,18 +487,11 @@ OUTPUT: CheckResult
 
 BEGIN
   // (a) Validate mapped inputs first. No cone, compilation, or solver query yet.
-  FOR each input i IN ruleset.inputs, in ruleset order DO
-    IF i.cell is absent from wb THEN
-      RETURN unable(reason ← "mapped input is absent", cell ← i.cell)
-    END IF
-    IF i.cell holds a formula THEN
-      RETURN unable(reason ← "mapped input is not a literal", cell ← i.cell)
-    END IF
-    IF i.kind = int AND literal(i.cell) is not a whole number
-       OR i.kind = bool AND literal(i.cell) is not Boolean THEN
-      RETURN unable(reason ← "mapped input has the wrong type", cell ← i.cell)
-    END IF
-  END FOR
+  issues ← validateRuleset(ruleset, wb)               // list of InputIssue, in declared input order
+  IF issues is not empty THEN
+    issue ← issues[0]
+    RETURN unable(reason ← issue.reason, cell ← issue.cell)   // issue.cell is None for a sheet mismatch
+  END IF
 
   asts ← parseAllFormulas(wb)
   graph ← buildGraph(wb, asts)
