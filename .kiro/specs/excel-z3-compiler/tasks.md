@@ -48,13 +48,14 @@ Three themes from the revised design run through the plan:
     - **Property 1: Compiler agrees with oracle (parser stage)**: generated supported formulas parse without `Unsupported` nodes and re-serialize to an equivalent parse
     - **Validates: Requirements 2.2**
 
-- [ ] 3. Dependency graph
-  - [ ] 3.1 Implement `backend/compiler/depgraph.py`
+- [x] 3. Dependency graph
+  - [x] 3.1 Implement `backend/compiler/depgraph.py`
     - Build the graph, compute dependency-first cones that stop at inputs and literals, detect cycles inside the cone, and report unsupported cells in the cone
     - _Requirements: 3.1, 3.2, 3.3_
-  - [ ] 3.2 Write unit tests for cones, cycles, and independence
+  - [x] 3.2 Write unit tests for cones, cycles, and independence
     - Assert B24's cone is {B4, B24} and does not include B19, the B19 cone includes B18 and B8 to B11, the circular fixture reports the B18 and B19 cycle, and the unsupported fixture reports B19
     - Assert the policy cones are unaffected by B24 and that B24's check still runs when B19 is unsupported
+    - Add regressions for blank and literal handling: a blank mapped input is listed in `absent`, stays in `order` as a leaf, and blocks; an absent target gives `order == (target,)` and `absent == (target,)`; an ordinary blank dependency is listed in `empty`, is counted as 0, and does not block; a text literal in an inactive IF branch is listed in `missing` and blocks under the conservative rule
     - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5_
 
 - [ ] 4. Z3 compilation
@@ -82,6 +83,7 @@ Three themes from the revised design run through the plan:
 - [ ] 5. Policy verification
   - [ ] 5.1 Implement `backend/compiler/ruleset.py`
     - Load and validate the ruleset: one minimized input, int bounds, input cells are literals of the declared kind, well-formed cell addresses
+    - Reject missing (blank) mapped inputs, formula-valued inputs, and literals of the wrong declared type (B4 not a whole number, B5 or B6 not Boolean) before policy verification, each yielding Unable to verify with the affected cell and a reason
     - _Requirements: 10.6, 5.4_
   - [ ] 5.2 Implement `backend/compiler/verify.py` verdict driver
     - Implement `verify_policy` and `verify_defined` with domain satisfiability, three-second timeout, solver factory seam, and the three verdicts with reasons and affected cells

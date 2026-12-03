@@ -24,6 +24,10 @@ Out of scope, scheduled in later specs: the HTTP API, Auto-Heal, the user interf
 - **Witness_Query**: the SMT-LIB query containing the cell definitions, the Domain, the violation condition, and one equality per input pinning it to the returned Witness value.
 - **Below_Witness_Query**: the SMT-LIB query containing the cell definitions, the Domain, the violation condition, and the bound that the minimized input is at most the Witness value minus one.
 - **Minimality_Reason**: the text naming the solver query and the solver's reason when minimality of a Witness is not proven.
+- **Mapped_Input**: a cell named as an input in the Ruleset (B4, B5, and B6 in the demo).
+- **Blocker**: a cell that makes a Cone not checkable. A Blocker is an absent check target, an absent Mapped_Input, an unsupported cell, a cell in a cycle, or a cell holding a referenced text or Excel-error literal.
+- **Blank_Dependency**: a cell referenced in a Cone that does not exist in the workbook and is neither a Mapped_Input nor the check target.
+- **First_Blocker**: the first Blocker in the Cone's dependency-first order, where ties are broken by (row, column).
 
 ## Requirements
 
@@ -66,6 +70,12 @@ Out of scope, scheduled in later specs: the HTTP API, Auto-Heal, the user interf
 3. IF the Cone contains an unsupported cell, THEN THE Compiler SHALL report that cell and the reason.
 4. WHILE one check's Cone is unsupported or circular, THE Compiler SHALL still run every check whose Cone is independent of the affected cells.
 5. THE Compiler SHALL ignore unsupported or circular cells outside a check's Cone when producing that check's Verdict.
+6. IF the check target cell is absent from the workbook, THEN THE Compiler SHALL report the Cone as not checkable with the target cell as the Blocker.
+7. IF a Mapped_Input referenced in a Cone is absent from the workbook, THEN THE Compiler SHALL report that Mapped_Input as a Blocker and SHALL NOT treat it as 0.
+8. WHEN a Blank_Dependency is referenced in a Cone, THE Compiler SHALL treat its value as 0 and SHALL NOT report it as a Blocker.
+9. IF a Cone references a cell holding a text or Excel-error literal, THEN THE Compiler SHALL report that cell as a Blocker, regardless of whether the reference is used in arithmetic or sits in an IF branch that is never selected.
+10. WHEN a Cone has one or more Blockers, THE Compiler SHALL report the First_Blocker, so that the same workbook always yields the same affected cell.
+11. WHEN a policy threshold is a cell reference, THE Compiler SHALL compute the Cone of the threshold cell as well as the Cone of the target cell, and SHALL treat a Blocker in either Cone as a Blocker of the policy check.
 
 ### Requirement 4: Z3 compilation
 
@@ -90,10 +100,12 @@ Out of scope, scheduled in later specs: the HTTP API, Auto-Heal, the user interf
 1. WHEN a policy is checked, THE Compiler SHALL first check that the Domain is satisfiable.
 2. THE Compiler SHALL report each check as exactly one of "Violation found", "Verified for the stated inputs", or "Unable to verify".
 3. THE Compiler SHALL report "Verified for the stated inputs" only WHEN the Domain is satisfiable, the target and threshold cells are defined at every Domain point, and no Domain point violates the comparison.
-4. IF a check's Cone is unsupported or circular, the Domain is empty, a mapped input cell is not a literal of its declared type, or the solver returns unknown or reaches the three-second timeout, THEN THE Compiler SHALL report "Unable to verify", a non-empty reason (including the solver's reason for unknown), and the affected cell when one exists.
+4. IF a check has a Blocker (an absent target, an absent Mapped_Input, an unsupported cell, a circular reference, or a referenced text or Excel-error literal), a Mapped_Input is invalid under criterion 5.8, the Domain is empty, or the solver returns unknown or reaches the three-second timeout, THEN THE Compiler SHALL report "Unable to verify", a non-empty reason (including the solver's reason for unknown), and the affected cell when one exists, where the affected cell for a Blocker is the First_Blocker.
 5. THE Compiler SHALL apply a three-second timeout to every solver query.
 6. WHEN the Verdict is "Verified for the stated inputs", THE Compiler SHALL report the workbook SHA-256, the policy, and the Domain.
 7. THE Compiler SHALL check the discount policy (B20 ≤ B10) and the margin policy (B21 ≥ B11) as separate checks with separate Verdicts.
+8. WHEN a check starts, THE Compiler SHALL validate every Mapped_Input before computing any Cone or building any solver query, and IF a Mapped_Input is absent, holds a formula, or holds a literal of a type other than its declared type (whole number for an int input, Boolean for a bool input), THEN THE Compiler SHALL report "Unable to verify" with that cell as the affected cell and a reason naming the problem.
+9. WHEN the Mapped_Inputs are valid, THE Compiler SHALL compute the Cone of every cell the check depends on and SHALL report "Unable to verify" for any Blocker before compiling any cell or building any solver query.
 
 ### Requirement 6: Smallest violating witness
 

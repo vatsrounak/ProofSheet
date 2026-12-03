@@ -229,10 +229,14 @@ Supported grammar (milestone): numeric and Boolean literals, same-sheet single-c
 @dataclass(frozen=True)
 class ConeReport:
     target: str
-    order: tuple[str, ...]            # dependencies first, deterministic topological order
+    order: tuple[str, ...]            # dependencies first, deterministic topological order; ties by (row, column)
     unsupported: tuple[tuple[str, str], ...]   # (cell, reason)
-    cycles: tuple[tuple[str, ...], ...]        # each cycle lists its cells
-    missing: tuple[str, ...]          # referenced cells that are empty or text where a number is required
+    cycles: tuple[tuple[str, ...], ...]        # each cycle lists its cells in (row, column) order
+    missing: tuple[str, ...]          # referenced cells holding a text or Excel-error literal
+    empty: tuple[str, ...] = ()       # absent ordinary dependencies, compiled as 0
+    absent: tuple[str, ...] = ()      # absent mapped inputs or an absent target: blockers
+    # checkable: True iff unsupported, cycles, missing and absent are all empty
+    # first_blocker: first cell in order that is absent, unsupported, in a cycle, or missing; None if checkable
 
 def build_graph(wb: LoadedWorkbook, asts: Mapping[str, Node]) -> DepGraph: ...
 def cone_of(graph: DepGraph, target: str, input_cells: frozenset[str]) -> ConeReport: ...
@@ -242,8 +246,12 @@ def cone_of(graph: DepGraph, target: str, input_cells: frozenset[str]) -> ConeRe
 - Walk only the cone of the target. Cells outside it never block the check (independent checks still run).
 - Stop at mapped input cells and at literal cells.
 - Detect cycles with strongly connected components, restricted to the cone.
-- Report the first affected cell in deterministic order for display.
-- An empty referenced cell counts as 0 in Excel arithmetic. Only text cells in arithmetic are reported as `missing` and treated as unsupported.
+- Report the first affected cell through `first_blocker`, which supplies the affected cell for Unable to verify reasons.
+- An absent (blank) referenced cell that is not a mapped input and not the target counts as 0 in supported arithmetic, as in Excel. It is listed in `empty`, is not in `order`, and does not block.
+- An absent mapped input is a blocker. It stays in `order` as a leaf, is listed in `absent`, and is excluded from `empty`. Treating it as 0 would shrink the declared Domain.
+- An absent check target is a blocker: `order` is `(target,)` and `absent` is `(target,)`.
+- Conservative literal rule: any referenced text or Excel-error literal in the cone is listed in `missing` and blocks the check, even if it is not used in arithmetic or sits in an IF branch that is never taken. The result is Unable to verify, never a false pass. Precise use-sensitive handling is deferred.
+- Mapped inputs are never expanded, even if they hold a formula. Ruleset validation (Component 5, task 5.1) rejects that case before policy verification.
 
 ### Component 4: z3_compile.py
 
@@ -292,7 +300,7 @@ def load_ruleset(path: Path) -> Ruleset: ...
 def validate_ruleset(rs: Ruleset, wb: LoadedWorkbook) -> list[str]: ...   # empty list means valid
 ```
 
-Validation covers: exactly one `minimize` input; int inputs have `min` and `max`; every referenced cell address is well formed; an `int` input cell is a numeric literal and a `bool` input cell is a Boolean literal in the workbook. A domain with `min > max` is not a validation error. It becomes the verdict Unable to verify with reason "empty domain", so the check reports it as a verdict.
+Validation covers: exactly one `minimize` input; int inputs have `min` and `max`; every referenced cell address is well formed; an `int` input cell is a whole-number literal and a `bool` input cell is a Boolean literal in the workbook. Validation rejects missing (blank) mapped inputs, formula-valued inputs, and literals of the wrong declared type (for example B4 not a whole number, or B5 or B6 not Boolean). It runs as step (a) of the check driver, before any cone, compilation, or solver query. Each rejection returns Unable to verify with the affected cell and a reason. Structural ruleset errors (the first four) are ruleset errors reported by the loader. The workbook-dependent mapped-input checks produce a verdict. A domain with `min > max` is not a validation error. It becomes the verdict Unable to verify with reason "empty domain", so the check reports it as a verdict.
 
 ### Component 6: verify.py
 
@@ -437,25 +445,48 @@ INPUT: loaded workbook, ruleset, one policy
 OUTPUT: CheckResult
 
 BEGIN
+  // (a) Validate mapped inputs first. No cone, compilation, or solver query yet.
+  FOR each input i IN ruleset.inputs, in ruleset order DO
+    IF i.cell is absent from wb THEN
+      RETURN unable(reason ← "mapped input is absent", cell ← i.cell)
+    END IF
+    IF i.cell holds a formula THEN
+      RETURN unable(reason ← "mapped input is not a literal", cell ← i.cell)
+    END IF
+    IF i.kind = int AND literal(i.cell) is not a whole number
+       OR i.kind = bool AND literal(i.cell) is not Boolean THEN
+      RETURN unable(reason ← "mapped input has the wrong type", cell ← i.cell)
+    END IF
+  END FOR
+
   asts ← parseAllFormulas(wb)
   graph ← buildGraph(wb, asts)
-  targets ← {policy.target} ∪ cellsIn(policy.threshold)
-  cone ← coneOf(graph, targets, ruleset.inputCells)
+  inputCells ← {i.cell FOR i IN ruleset.inputs}
 
-  IF cone.unsupported ≠ ∅ THEN
-    RETURN unable(reason ← cone.unsupported[0].reason, cell ← cone.unsupported[0].cell)
+  // (b) One cone for the target, one for the threshold when it is a cell reference.
+  reports ← [coneOf(graph, policy.target, inputCells)]
+  IF policy.threshold is a cell reference THEN
+    reports ← reports + [coneOf(graph, policy.threshold, inputCells)]
   END IF
-  IF cone.cycles ≠ ∅ THEN
-    RETURN unable(reason ← "circular reference", cell ← first cell of cone.cycles[0])
-  END IF
-  IF inputCellHasFormula(wb, ruleset) THEN
-    RETURN unable(reason ← "input cell is not a literal", cell ← that cell)
-  END IF
+
+  // (c) Any blocker stops the check before compilation.
+  FOR each report IN reports DO
+    IF NOT report.checkable THEN
+      b ← report.first_blocker
+      RETURN unable(reason ← blockerReason(report, b), cell ← b)
+      // blockerReason: b in absent → "target cell is absent" or "mapped input is absent"
+      //                b in unsupported → the unsupported reason and offending text
+      //                b in a cycle → "circular reference: " + cells of that cycle
+      //                b in missing → "text or error literal referenced in the cone"
+    END IF
+  END FOR
 
   IF domainIsEmpty(ruleset.inputs) THEN
     RETURN unable(reason ← "empty domain")
   END IF
 
+  // (d) Only now compile and solve. Blank dependencies (report.empty) compile as the constant 0.
+  cone ← union of the reports' cells in dependency-first order
   compiled ← compileCone(wb, asts, cone, ruleset.inputs)
   S ← newSolver(timeout ← 3000 ms)
   S.add(compiled.assertions ∪ domainConstraints)
@@ -471,11 +502,15 @@ END
 
 **Preconditions:**
 - `wb` loaded successfully and sheet exists.
-- Ruleset passed `validate_ruleset`.
+- The ruleset is well formed (exactly one minimized input, well-formed cell addresses). Mapped-input presence, literal-ness, and type are checked by step (a) of the driver, not assumed.
 
 **Postconditions:**
 - Verdict is exactly one of the three terms.
 - Unable to verify carries a reason.
+- Steps (a) to (c) return before any compilation or solver query. No Z3 term is built for a check with an invalid mapped input or a blocker.
+- The affected cell for a blocker is `first_blocker` of the first report that is not checkable, reports taken in the order target, threshold.
+- An absent mapped input or absent target is never compiled as 0. An absent ordinary dependency compiles as 0 and does not block.
+- A text or Excel-error literal anywhere in the cone blocks, even when never used in arithmetic or in an untaken IF branch.
 - Verified is returned only when the domain is satisfiable and `violation` is unsat for the whole domain.
 - Target definedness is part of `violation`, so a target that can be undefined is never Verified.
 
@@ -621,7 +656,8 @@ END
 ```pascal
 ALGORITHM verifyDefined(wb, ruleset, check)
 BEGIN
-  // Same as verifyPolicy with: violation ← NOT defined(check.target)
+  // Same as verifyPolicy, steps (a) to (d), with: reports ← [coneOf(graph, check.target, inputCells)]
+  // (no threshold cone), and violation ← NOT defined(check.target)
   // Witness kind is target_undefined.
 END
 ```
@@ -633,6 +669,10 @@ For `=100/(B4-250)`, `defined(B24)` is `B4 − 250 ≠ 0`, so the smallest viola
 ```pascal
 ALGORITHM verifyPreserved(base, cand, ruleset)
 BEGIN
+  run steps (a) to (c) of the check driver for base and for cand, with reports for
+  the B19 target and for both policies' targets and cell thresholds in base;
+  a blocker or invalid mapped input in either workbook returns Unable to verify
+  naming the workbook (base or candidate), the first blocker, and the reason
   compile base with prefix "base_" and cand with prefix "cand_", sharing input constants
   bothOK ← defined(base.B19) AND policyHolds(base, discount_cap) AND policyHolds(base, margin_floor)
   violation ← bothOK AND NOT(defined(cand.B19) AND cand.B19 = base.B19)
@@ -764,9 +804,9 @@ For any witness, changing the replay outcome of a report cell outside the checke
 
 ### Property 9: Unable to verify completeness
 
-For any unsupported construct, cycle, empty domain, or solver `unknown` in a check's cone, the verdict is Unable to verify with a non-empty reason. It is never Verified.
+For any unsupported construct, cycle, absent target, absent or invalid mapped input, referenced text or Excel-error literal, empty domain, or solver `unknown` in a check's cone, the verdict is Unable to verify with a non-empty reason and the first blocker as the affected cell where a cell exists. It is never Verified. For any blank ordinary dependency, the cell compiles as 0 and does not by itself change the verdict to Unable to verify.
 
-**Validates: Requirements 3.2, 3.3, 5.4**
+**Validates: Requirements 3.2, 3.3, 3.6, 3.7, 3.8, 3.9, 3.10, 3.11, 5.4, 5.8, 5.9**
 
 ### Property 10: Source immutability
 
@@ -778,11 +818,14 @@ For any run, the SHA-256 of the input workbook file before and after is identica
 
 | Scenario | Condition | Response | Recovery |
 |---|---|---|---|
-| Unsupported formula | Cone contains a function, operator, range, text, or other-sheet reference outside the grammar | Unable to verify, reason names the construct, `affected_cell` set | Checks with independent cones still run |
+| Unsupported formula | Cone contains a function, operator, range, text, or other-sheet reference outside the grammar | Unable to verify, reason names the construct, `affected_cell` is the first blocker | Checks with independent cones still run |
 | Circular reference | Cycle inside the cone | Unable to verify, reason "circular reference", first cell in the cycle shown | None needed. The user fixes the workbook. |
 | Empty domain | `min > max`, or the domain query is unsat | Unable to verify, reason "empty domain" | None |
 | Solver unknown or timeout | Query exceeds 3 s or returns `unknown` | Unable to verify with `reason_unknown()` text. If a violation was already found, Violation found with `minimal = false`. | Re-run with the same query via SMT-LIB |
-| Input cell holds a formula or wrong type | Mapped input is not a literal of the declared kind | Unable to verify, reason names the cell | None |
+| Input cell absent, holds a formula, or has the wrong type | Mapped input fails step (a) of the check driver | Unable to verify before any cone, compilation, or query. The reason names the problem and the cell. An absent input is never treated as 0. | None |
+| Absent check target | Target cell does not exist | Unable to verify, reason "target cell is absent", target shown | None |
+| Text or Excel-error literal referenced | Any cone cell holds a text or error literal, used or not | Unable to verify, reason names the literal cell (conservative rule) | User replaces the literal |
+| Blank ordinary dependency | A referenced cell is absent and is neither a mapped input nor the target | Treated as 0, no verdict change, listed in the cone's `empty` set | None |
 | Missing sheet or invalid file | Load failure | CLI exits 64 with message | None |
 | Stale cache | Recomputed baseline value differs from cached value | Warning in the result. Verdict is unaffected, because verdicts use formulas. | User recalculates in Excel |
 | LibreOffice missing | `soffice` not found | Replay reports unavailable, verdicts still emitted | Set `PROOFSHEET_SOFFICE` |
