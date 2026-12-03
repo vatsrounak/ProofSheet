@@ -1,0 +1,187 @@
+{
+  "libreoffice_version": "LibreOfficeDev 26.8.0.0.alpha0 2c87e51eeaa2b413ff4ae097b2705eea1995d8e5",
+  "workbooks": {
+    "pricing_circular.xlsx": {
+      "B18": {
+        "type": "error",
+        "value": "#VALUE!"
+      },
+      "B19": {
+        "type": "error",
+        "value": "#VALUE!"
+      },
+      "B20": {
+        "type": "error",
+        "value": "#VALUE!"
+      },
+      "B21": {
+        "type": "error",
+        "value": "#VALUE!"
+      },
+      "B22": {
+        "type": "error",
+        "value": "#VALUE!"
+      },
+      "B24": {
+        "type": "number",
+        "value": "-0.5"
+      }
+    },
+    "pricing_rev1_original.xlsx": {
+      "B18": {
+        "type": "number",
+        "value": "0"
+      },
+      "B19": {
+        "type": "number",
+        "value": "10000"
+      },
+      "B20": {
+        "type": "number",
+        "value": "0"
+      },
+      "B21": {
+        "type": "number",
+        "value": "5116"
+      },
+      "B22": {
+        "type": "number",
+        "value": "500000"
+      },
+      "B24": {
+        "type": "number",
+        "value": "-0.5"
+      }
+    },
+    "pricing_rev1b_threshold150.xlsx": {
+      "B18": {
+        "type": "number",
+        "value": "0"
+      },
+      "B19": {
+        "type": "number",
+        "value": "10000"
+      },
+      "B20": {
+        "type": "number",
+        "value": "0"
+      },
+      "B21": {
+        "type": "number",
+        "value": "5116"
+      },
+      "B22": {
+        "type": "number",
+        "value": "500000"
+      },
+      "B24": {
+        "type": "number",
+        "value": "-0.5"
+      }
+    },
+    "pricing_rev2_cap_only.xlsx": {
+      "B18": {
+        "type": "number",
+        "value": "0"
+      },
+      "B19": {
+        "type": "number",
+        "value": "10000"
+      },
+      "B20": {
+        "type": "number",
+        "value": "0"
+      },
+      "B21": {
+        "type": "number",
+        "value": "5116"
+      },
+      "B22": {
+        "type": "number",
+        "value": "500000"
+      },
+      "B24": {
+        "type": "number",
+        "value": "-0.5"
+      }
+    },
+    "pricing_rev3_guarded.xlsx": {
+      "B18": {
+        "type": "number",
+        "value": "0"
+      },
+      "B19": {
+        "type": "number",
+        "value": "10000"
+      },
+      "B20": {
+        "type": "number",
+        "value": "0"
+      },
+      "B21": {
+        "type": "number",
+        "value": "5116"
+      },
+      "B22": {
+        "type": "number",
+        "value": "500000"
+      },
+      "B24": {
+        "type": "number",
+        "value": "-0.5"
+      }
+    },
+    "pricing_rev3_repaired.xlsx": {
+      "B18": {
+        "type": "number",
+        "value": "0"
+      },
+      "B19": {
+        "type": "number",
+        "value": "10000"
+      },
+      "B20": {
+        "type": "number",
+        "value": "0"
+      },
+      "B21": {
+        "type": "number",
+        "value": "5116"
+      },
+      "B22": {
+        "type": "number",
+        "value": "500000"
+      },
+      "B24": {
+        "type": "number",
+        "value": "-0.5"
+      }
+    },
+    "pricing_unsupported.xlsx": {
+      "B18": {
+        "type": "number",
+        "value": "0"
+      },
+      "B19": {
+        "type": "number",
+        "value": "10000"
+      },
+      "B20": {
+        "type": "number",
+        "value": "0"
+      },
+      "B21": {
+        "type": "number",
+        "value": "5116"
+      },
+      "B22": {
+        "type": "number",
+        "value": "500000"
+      },
+      "B24": {
+        "type": "number",
+        "value": "-0.5"
+      }
+    }
+  }
+}

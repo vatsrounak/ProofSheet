@@ -12,23 +12,23 @@ Three themes from the revised design run through the plan:
 
 ## Tasks
 
-- [ ] 1. Scaffold the project and build the fixtures
-  - [ ] 1.1 Create the backend package skeleton and test configuration
+- [x] 1. Scaffold the project and build the fixtures
+  - [x] 1.1 Create the backend package skeleton and test configuration
     - Create `backend/compiler/__init__.py`, `backend/tests/`, a `pyproject.toml` pinning Python 3.12 and dependencies (z3-solver, openpyxl, pytest, hypothesis), and pytest markers `integration` and `slow`
     - _Requirements: 11.7_
-  - [ ] 1.2 Write the fixture generator `fixtures/build_fixtures.py`
+  - [x] 1.2 Write the fixture generator `fixtures/build_fixtures.py`
     - Build the Pricing sheet layout, literals, and formulas for original, cap-only, repaired, guarded-B24, unsupported (ROUND in B19), and circular (B18 adds B19\*0) workbooks
     - Add `pricing_rev1b_threshold150.xlsx`: the original revision with B18 `=IF(B5,1500,0)+IF(B4>150,2000,0)+IF(B6,1000,0)` and B19 unchanged
     - Write the baseline scenario B4 = 50, B5 = FALSE, B6 = FALSE and obtain cached values by passing each file through LibreOffice headless conversion
     - _Requirements: 1.1, 1.2, 1.3, 1.4, 1.6, 1.7_
-  - [ ] 1.3 Write `fixtures/pricing_ruleset.json`
+  - [x] 1.3 Write `fixtures/pricing_ruleset.json`
     - Declare inputs B4 (int 1 to 5000, minimized), B5 and B6 (bool); policies `discount_cap` (B20 <= B10) and `margin_floor` (B21 >= B11); check `no_div_error_B24`
     - _Requirements: 4.2, 5.7, 7.1_
-  - [ ] 1.4 Write fixture tests in `backend/tests/test_fixtures.py`
+  - [x] 1.4 Write fixture tests in `backend/tests/test_fixtures.py`
     - Assert exact formulas and literals, cached baseline values, and that regenerating the fixtures reproduces the committed contents
     - Assert with a hand calculation using Python `Fraction` that the 101-seat witness gives quotes 5500, 6000, 6105 and margins 1120, 1860, 2000 bp
     - _Requirements: 1.2, 1.4, 1.5, 1.6_
-  - [ ] 1.5 Write expected-value tests for the threshold-150 fixture in `backend/tests/test_fixture_rev1b.py`
+  - [x] 1.5 Write expected-value tests for the threshold-150 fixture in `backend/tests/test_fixture_rev1b.py`
     - Assert the rev1b file differs from the original only in the B18 formula
     - Assert with `Fraction` that at 101, TRUE, TRUE the quote is 7500 cents and margin 3488 bp, and at 151, TRUE, TRUE the quote is 5500 cents, discount 4500 bp, and margin 1120 bp
     - Assert the baseline cached values equal the original revision's cached values

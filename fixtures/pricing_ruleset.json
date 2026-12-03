@@ -1,0 +1,27 @@
+{
+  "sheet": "Pricing",
+  "inputs": [
+    {"cell": "B4", "kind": "int", "min": 1, "max": 5000, "minimize": true},
+    {"cell": "B5", "kind": "bool", "min": null, "max": null, "minimize": false},
+    {"cell": "B6", "kind": "bool", "min": null, "max": null, "minimize": false}
+  ],
+  "policies": [
+    {
+      "id": "discount_cap",
+      "description": "Effective discount must not exceed the discount cap.",
+      "target": "B20",
+      "comparison": "<=",
+      "threshold": "B10"
+    },
+    {
+      "id": "margin_floor",
+      "description": "Gross margin must be at least the margin floor.",
+      "target": "B21",
+      "comparison": ">=",
+      "threshold": "B11"
+    }
+  ],
+  "checks": [
+    {"id": "no_div_error_B24", "kind": "defined", "target": "B24"}
+  ]
+}

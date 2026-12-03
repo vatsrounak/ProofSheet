@@ -1,0 +1,19 @@
+[project]
+name = "proofsheet"
+version = "0.1.0"
+description = "ProofSheet by Aletric: Excel pricing workbook policy checks backed by Z3."
+requires-python = "==3.12.*"
+dependencies = [
+    "z3-solver",
+    "openpyxl",
+    "pytest",
+    "hypothesis",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend", "."]
+markers = [
+    "integration: tests that need external tools such as LibreOffice (PROOFSHEET_SOFFICE); skipped when unavailable",
+    "slow: long-running tests such as large property-based or solver runs",
+]

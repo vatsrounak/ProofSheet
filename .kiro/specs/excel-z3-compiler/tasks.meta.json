@@ -1,0 +1,112 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1.1 Create the backend package skeleton and test configuration": [
+      {
+        "executionId": "f3296881-ae65-4561-b80d-8fc9d3fa9478",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796229947057
+      },
+      {
+        "executionId": "f3296881-ae65-4561-b80d-8fc9d3fa9478",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796230302277
+      }
+    ],
+    "1.2 Write the fixture generator `fixtures/build_fixtures.py`": [
+      {
+        "executionId": "f3296881-ae65-4561-b80d-8fc9d3fa9478",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796230312604
+      },
+      {
+        "executionId": "ae18615d-500f-4833-8623-a85aa2af2d29",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796315682427
+      },
+      {
+        "executionId": "509bc71a-02ae-4b43-bee5-39ba5887633f",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796322725928
+      },
+      {
+        "executionId": "509bc71a-02ae-4b43-bee5-39ba5887633f",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796322814493
+      }
+    ],
+    "1.3 Write `fixtures/pricing_ruleset.json`": [
+      {
+        "executionId": "f3296881-ae65-4561-b80d-8fc9d3fa9478",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796230312645
+      },
+      {
+        "executionId": "f3296881-ae65-4561-b80d-8fc9d3fa9478",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796230742278
+      }
+    ],
+    "1.4 Write fixture tests in `backend/tests/test_fixtures.py`": [
+      {
+        "executionId": "f3296881-ae65-4561-b80d-8fc9d3fa9478",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796230742585
+      },
+      {
+        "executionId": "7394edc2-bf03-4995-8ac3-72645ef6fa0e",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796245383938
+      },
+      {
+        "executionId": "ae18615d-500f-4833-8623-a85aa2af2d29",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796315683908
+      },
+      {
+        "executionId": "ae18615d-500f-4833-8623-a85aa2af2d29",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796315799977
+      },
+      {
+        "executionId": "ae18615d-500f-4833-8623-a85aa2af2d29",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796315818333
+      },
+      {
+        "executionId": "ae18615d-500f-4833-8623-a85aa2af2d29",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796315873752
+      }
+    ],
+    "1.5 Write expected-value tests for the threshold-150 fixture in `backend/tests/test_fixture_rev1b.py`": [
+      {
+        "executionId": "f3296881-ae65-4561-b80d-8fc9d3fa9478",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796230742621
+      },
+      {
+        "executionId": "7394edc2-bf03-4995-8ac3-72645ef6fa0e",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796245383980
+      },
+      {
+        "executionId": "ae18615d-500f-4833-8623-a85aa2af2d29",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796315684244
+      },
+      {
+        "executionId": "ae18615d-500f-4833-8623-a85aa2af2d29",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796315800774
+      }
+    ],
+    "1. Scaffold the project and build the fixtures": [
+      {
+        "executionId": "ae18615d-500f-4833-8623-a85aa2af2d29",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796315800799
+      }
+    ]
+  }
+}

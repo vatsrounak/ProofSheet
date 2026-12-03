@@ -1,0 +1,21 @@
+# Kiro build log
+
+## Preserving a valid witness when Z3 times out
+
+Kiro's Design-First spec proposed running a second solver check and asserting `sat` after Z3 had already found a violating deal. Codex review caught that a timeout could turn a valid finding into a crash. Kiro revised the spec to preserve the original witness and export its replay query without requiring another successful check.
+
+Evidence so far: the revised design, requirements, and regression-test plan in `.kiro/specs/excel-z3-compiler/`.
+
+- Design: [Minimal witness search](../.kiro/specs/excel-z3-compiler/design.md#minimal-witness-search), [Property 11: Exported query fidelity](../.kiro/specs/excel-z3-compiler/design.md#property-11-exported-query-fidelity), [Error Handling](../.kiro/specs/excel-z3-compiler/design.md#error-handling)
+- Requirements: [Requirement 6: Smallest violating witness](../.kiro/specs/excel-z3-compiler/requirements.md#requirement-6-smallest-violating-witness) (6.5, 6.11 to 6.13), with regression criteria 11.16 to 11.19 in Requirement 11
+- Tasks: [5.3 witness search and query export](../.kiro/specs/excel-z3-compiler/tasks.md), [5.10 unknown-after-first-sat tests](../.kiro/specs/excel-z3-compiler/tasks.md), [5.11 Property 11](../.kiro/specs/excel-z3-compiler/tasks.md)
+
+Next evidence: the implemented regression test and its actual result.
+
+## Preserving Boolean inputs during fixture recalculation
+
+Task 1 used the Design-First spec to define the pricing workbooks, their input types, and their expected results. Kiro's first fixture run produced formula workbooks without cached results. Codex review reproduced the LibreOffice export issue on a temporary copy. Calc populated the caches and rewrote the two Boolean input cells as formulas, breaking the input contract in eight tests.
+
+Kiro revised the generator to recalculate a temporary copy in LibreOffice, then transfer the formula caches and their result types into the original workbook. The finished fixtures retain Boolean literals in B5 and B6. Review also found that a formula-only run could overwrite the shipped fixtures and leave stale cache metadata behind. Kiro added an output-directory guard and regression tests that verify the existing fixture files are preserved.
+
+The final suite passed **59 tests with zero failures or skips** with LibreOffice enabled. Independent Calc checks on temporary copies also reproduced the original, cap-only, repaired, and threshold-150 pricing outcomes. [Fixture generator](../fixtures/build_fixtures.py) · [Cache and regeneration tests](../backend/tests/test_fixtures.py) · [Output-directory regression tests](../backend/tests/test_build_fixtures_cli.py) · [Cache metadata](../fixtures/fixture_cache_info.json)
