@@ -34,17 +34,17 @@ Three themes from the revised design run through the plan:
     - Assert the baseline cached values equal the original revision's cached values
     - _Requirements: 1.7, 1.8, 11.9_
 
-- [ ] 2. Workbook loading and formula parser
-  - [ ] 2.1 Implement `backend/compiler/workbook.py`
+- [x] 2. Workbook loading and formula parser
+  - [x] 2.1 Implement `backend/compiler/workbook.py`
     - Load formulas, literals, and cached values with exact `Fraction` conversion, compute SHA-256, raise clear errors for invalid files and missing sheets
     - _Requirements: 2.1, 2.3, 2.5, 2.6_
-  - [ ] 2.2 Implement `backend/compiler/formula_parser.py`
+  - [x] 2.2 Implement `backend/compiler/formula_parser.py`
     - Parse the supported grammar with Excel precedence; produce `Unsupported` nodes with the offending text for ranges, `^`, `%`, `&`, strings, other-sheet references, and unknown functions
     - _Requirements: 2.2, 2.4_
-  - [ ] 2.3 Write unit tests for loading and parsing
+  - [x] 2.3 Write unit tests for loading and parsing
     - Cover precedence, unary minus, `$B$4`, `Pricing!B4`, IF with two and three arguments, MIN and MAX arities, each unsupported shape, hash stability, and source file unchanged after load
     - _Requirements: 2.2, 2.4, 2.5, 2.6_
-  - [ ] 2.4 Write property test for parser round trip
+  - [x] 2.4 Write property test for parser round trip
     - **Property 1: Compiler agrees with oracle (parser stage)**: generated supported formulas parse without `Unsupported` nodes and re-serialize to an equivalent parse
     - **Validates: Requirements 2.2**
 

@@ -107,6 +107,101 @@
         "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
         "timestamp": 1796315800799
       }
+    ],
+    "2.1 Implement `backend/compiler/workbook.py`": [
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796325675105
+      },
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796325793972
+      },
+      {
+        "executionId": "a640dd3e-008a-48cd-8778-31a4da2085ca",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796327353638
+      },
+      {
+        "executionId": "a640dd3e-008a-48cd-8778-31a4da2085ca",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796327417933
+      }
+    ],
+    "2.2 Implement `backend/compiler/formula_parser.py`": [
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796325676095
+      },
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796325794019
+      },
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796325902230
+      },
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796325960351
+      },
+      {
+        "executionId": "a640dd3e-008a-48cd-8778-31a4da2085ca",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796327353678
+      },
+      {
+        "executionId": "a640dd3e-008a-48cd-8778-31a4da2085ca",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796327418218
+      }
+    ],
+    "2.3 Write unit tests for loading and parsing": [
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796325800942
+      },
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796326054413
+      },
+      {
+        "executionId": "a640dd3e-008a-48cd-8778-31a4da2085ca",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796327418749
+      },
+      {
+        "executionId": "a640dd3e-008a-48cd-8778-31a4da2085ca",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796327492466
+      }
+    ],
+    "2.4 Write property test for parser round trip": [
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796325801386
+      },
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796325902188
+      }
+    ],
+    "2. Workbook loading and formula parser": [
+      {
+        "executionId": "b895f253-9f31-43b9-8675-82e11af75c44",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796326054445
+      }
     ]
   }
 }
