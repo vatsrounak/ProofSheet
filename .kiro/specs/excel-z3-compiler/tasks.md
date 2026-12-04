@@ -157,7 +157,7 @@ Three themes from the revised design run through the plan:
     - `recalc_with_calc` runs `soffice --headless --convert-to xlsx` with an argument list and an isolated profile
     - Report replay unavailable when `soffice` is missing, using `PROOFSHEET_SOFFICE` or `PATH`
     - _Requirements: 9.1, 9.2, 9.5_
-  - [ ] 6.3 Implement `evaluate_at_witness` in `replay.py`
+  - [x] 6.3 Implement `evaluate_at_witness` in `replay.py`
     - For each Report_Cell (B18, B19, B20, B21, B22, B24), compile its own cone, pin the witness inputs, and return a `CellEvaluation` with exact value and definedness
     - Mark a cell `unavailable` with a non-empty reason when its own cone is unsupported or circular, and continue with the other cells
     - Run independently of the checked policy's cone and of the verdict
@@ -176,7 +176,7 @@ Three themes from the revised design run through the plan:
   - [ ] 6.6 Write unit tests for display, replay file handling, and CLI
     - Cover `$55.00`, `$61.05`, `11.2%`, `18.6%`, `20.0%`, `45.0%`, witness copy differs only in B4 to B6, source hash unchanged, output path guard, exit codes (including a replay-induced fault changing the exit code), and `result.json` shape
     - _Requirements: 9.1, 9.2, 9.5, 10.2, 10.3, 10.4, 10.5, 10.6_
-  - [ ] 6.7 Write tests for `evaluate_at_witness` in `backend/tests/test_replay_evaluation.py`
+  - [x] 6.7 Write tests for `evaluate_at_witness` in `backend/tests/test_replay_evaluation.py`
     - At 101, TRUE, TRUE expect B18, B19, B20, B21, B22, B24 equal to 4500, 5500, 4500, 1120, 555500, and −100/149
     - Derive a workbook with an unsupported formula in B22 only (edit a copy of the repaired revision in `tmp_path`) and confirm B22 is `unavailable` with a reason while the other cells evaluate
     - _Requirements: 9.7, 9.8, 11.13, 11.14_

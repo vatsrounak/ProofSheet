@@ -409,9 +409,9 @@ REPORT_CELLS = ("B18", "B19", "B20", "B21", "B22", "B24")
 class CellEvaluation:
     cell: str
     status: Literal["available", "unavailable"]
-    value: Fraction | bool | None         # exact value when available and defined
-    defined: bool | None                  # False means an Excel error at the witness inputs
-    reason: str | None                    # required when unavailable (unsupported, circular, ...)
+    value: Fraction | bool | None         # exact value when available and defined, else None
+    defined: bool | None                  # True or False when available (False = an evaluated Excel error, value None); None when unavailable
+    reason: str | None                    # non-empty when unavailable (unsupported, circular, ...); None when available
 
 @dataclass(frozen=True)
 class CellComparison:
@@ -432,7 +432,7 @@ class ReplayResult:
     cone_mismatches: tuple[str, ...]      # mismatches with in_policy_cone = True: compiler fault
 
 def evaluate_at_witness(wb: LoadedWorkbook, asts: Mapping[str, Node], inputs: Mapping[str, int | bool],
-                        cells: Sequence[str] = REPORT_CELLS) -> dict[str, CellEvaluation]: ...
+                        cells: Sequence[str] = REPORT_CELLS, *, ruleset: Ruleset) -> dict[str, CellEvaluation]: ...
 def write_witness_copy(src: Path, sheet: str, witness_or_inputs: Witness | Mapping[str, int | bool],
                        dest: Path, *, overwrite: bool = False) -> Path: ...
 def recalc_with_calc(path: Path, out_dir: Path, soffice: str | None = None, timeout: float = 120) -> Path: ...
@@ -442,7 +442,7 @@ def compare_with_calc(evals: Mapping[str, CellEvaluation], recalculated: Path, s
 
 `write_witness_copy` preserves the source workbook and formula text. `recalc_with_calc` uses a fresh profile and a staging directory inside the output folder. It checks that the generated workbook opens and retains the input's sheet list before replacing the previous `*_recalc.xlsx` atomically. Failed conversion leaves earlier output intact. Calc-value availability is checked per report cell during comparison.
 
-`evaluate_at_witness` builds each report cell's own cone, compiles it, pins the inputs to the witness values, and reads the exact value and definedness from the model. A report cell whose own cone is unsupported or circular is `unavailable` with that reason. It does not affect other report cells or the verdict. Evaluation is independent of the checked policy's cone: B22 and B24 are evaluated even for the discount policy, whose cone excludes them.
+`evaluate_at_witness` takes `ruleset` as a required keyword-only argument. It validates `inputs` once against `ruleset.inputs` (exact keys, exact Python types, declared bounds), and a bad mapping raises `ValueError` naming the cell. It builds the dependency graph once and evaluates each requested cell from its own cone, compiled with namespace `"replay"`, pinning the inputs to the witness values and reading the exact value and definedness from the model. A blocked cone (unsupported or circular), a `CompileError`, or a solver failure makes only that cell `unavailable` with a reason, and evaluation continues with the remaining cells. Results follow the requested order, and a duplicate cell is evaluated once. Cached workbook values are never read. None of this affects other report cells or the verdict. Evaluation is independent of the checked policy's cone: B22 and B24 are evaluated even for the discount policy, whose cone excludes them.
 
 Effect on the verdict:
 - A mismatch or unavailable cell outside the checked policy's cone is reported with its reason and never changes that policy's verdict.

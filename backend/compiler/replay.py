@@ -16,9 +16,19 @@ from collections.abc import Mapping
 from fractions import Fraction
 from pathlib import Path
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+import z3
 from openpyxl import load_workbook
 
+from .depgraph import ConeReport, build_graph, cone_of
+from .formula_parser import Node
+from .ruleset import Ruleset
 from .verify import Witness
+from .workbook import LoadedWorkbook
+from .z3_compile import CompileError, compile_cone, evaluate_at
 
 SOFFICE_ENV = "PROOFSHEET_SOFFICE"
 _A1 = re.compile(r"^[A-Z]{1,3}[1-9][0-9]*$")
@@ -249,5 +259,112 @@ def recalc_with_calc(
     return final
 
 
-# TODO(task 6.3): evaluate_at_witness, CellEvaluation
+REPORT_CELLS: tuple[str, ...] = ("B18", "B19", "B20", "B21", "B22", "B24")
+
+
+@dataclass(frozen=True)
+class CellEvaluation:
+    """Compiler evaluation of one cell at the witness inputs.
+
+    available + defined True: ``value`` is the exact Fraction or bool.
+    available + defined False: an Excel error occurs at the witness; ``value`` is None.
+    unavailable: the compiler could not evaluate the cell; ``reason`` says why.
+    """
+
+    cell: str
+    status: Literal["available", "unavailable"]
+    value: Fraction | bool | None
+    defined: bool | None
+    reason: str | None
+
+
+def _unavailable(cell: str, reason: str) -> CellEvaluation:
+    return CellEvaluation(cell, "unavailable", None, None, reason)
+
+
+def _validate_witness_inputs(ruleset: Ruleset, inputs: Mapping[str, int | bool]) -> None:
+    declared = {spec.cell: spec for spec in ruleset.inputs}
+    for cell in declared:
+        if cell not in inputs:
+            raise ValueError(f"missing value for input cell {cell}")
+    for cell in inputs:
+        if cell not in declared:
+            raise ValueError(f"{cell} is not a declared input cell")
+    for cell, spec in declared.items():
+        v = inputs[cell]
+        if spec.kind == "bool":
+            if type(v) is not bool:
+                raise ValueError(f"input {cell} must be a bool, got {v!r}")
+        else:
+            if type(v) is not int:
+                raise ValueError(f"input {cell} must be an int, got {v!r}")
+            if (spec.min is not None and v < spec.min) or (spec.max is not None and v > spec.max):
+                raise ValueError(f"input {cell} value {v} outside bounds [{spec.min}, {spec.max}]")
+
+
+def _blocker_reason(cone: ConeReport) -> str:
+    cell = cone.first_blocker
+    if cell is None:
+        return "cone is not checkable"
+    if cell in cone.absent:
+        return f"{cell}: cell is absent from the workbook"
+    for c, why in cone.unsupported:
+        if c == cell:
+            return f"{cell}: unsupported formula: {why}"
+    for cyc in cone.cycles:
+        if cell in cyc:
+            return f"{cell}: circular reference: {', '.join(cyc)}"
+    if cell in cone.missing:
+        return f"{cell}: text or error literal referenced in the cone"
+    return f"{cell}: cone is not checkable"
+
+
+def evaluate_at_witness(
+    wb: LoadedWorkbook,
+    asts: Mapping[str, Node],
+    inputs: Mapping[str, int | bool],
+    cells: Sequence[str] = REPORT_CELLS,
+    *,
+    ruleset: Ruleset,
+) -> dict[str, CellEvaluation]:
+    """Evaluate ``cells`` with the compiler at exact witness ``inputs``.
+
+    ``inputs`` must hold exactly the ruleset's input cells with exact types
+    (int, not bool, for counts; bool for flags) inside the declared bounds;
+    otherwise ``ValueError`` names the cell. Cached workbook values are never
+    used. Each cell is checked independently of any policy: its own cone is
+    computed and compiled (namespace ``replay``; every cell gets a separate
+    ``Compiled``, so symbols cannot clash). An unsupported, circular, absent or
+    text/error cone, a compile error, or a solver failure makes that cell
+    "unavailable" with a reason, and the remaining cells are still evaluated.
+    An Excel error at the witness gives available with ``defined`` False. A
+    cell requested twice is evaluated once. The result follows request order.
+    """
+    _validate_witness_inputs(ruleset, inputs)
+    graph = build_graph(wb, asts)
+    input_cells = frozenset(spec.cell for spec in ruleset.inputs)
+    out: dict[str, CellEvaluation] = {}
+    for cell in cells:
+        if cell in out:
+            continue
+        cone = cone_of(graph, cell, input_cells)
+        if not cone.checkable:
+            out[cell] = _unavailable(cell, _blocker_reason(cone))
+            continue
+        try:
+            compiled = compile_cone(wb, asts, cone, ruleset.inputs, namespace="replay")
+            value = evaluate_at(compiled, cell, inputs)
+        except CompileError as exc:
+            out[cell] = _unavailable(cell, exc.reason)
+            continue
+        except (RuntimeError, z3.Z3Exception) as exc:
+            out[cell] = _unavailable(cell, f"solver failure: {exc}")
+            continue
+        if value is None:
+            out[cell] = CellEvaluation(cell, "available", None, False, None)
+        else:
+            out[cell] = CellEvaluation(cell, "available", value, True, None)
+    return out
+
+
 # TODO(task 6.4): compare_with_calc, CellComparison, ReplayResult
