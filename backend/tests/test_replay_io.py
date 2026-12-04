@@ -1,0 +1,354 @@
+"""Tests for witness-copy writing and Calc recalculation (Requirements 9.1, 9.2, 9.5)."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import stat
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+from openpyxl import load_workbook
+
+from compiler.replay import (
+    RecalcFailed,
+    ReplayUnavailable,
+    recalc_with_calc,
+    write_witness_copy,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "fixtures" / "pricing_rev1_original.xlsx"
+WITNESS = {"B4": 101, "B5": True, "B6": True}
+
+
+def sha(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+@pytest.fixture
+def src(tmp_path: Path) -> Path:
+    p = tmp_path / "src.xlsx"
+    shutil.copyfile(FIXTURE, p)
+    return p
+
+
+def sheet_xml(p: Path) -> str:
+    with zipfile.ZipFile(p) as z:
+        return z.read("xl/worksheets/sheet1.xml").decode()
+
+
+def cells(p: Path):
+    ws = load_workbook(p)["Pricing"]
+    return {c.coordinate: c.value for row in ws.iter_rows() for c in row if c.value is not None}
+
+
+# ---- copy -----------------------------------------------------------------
+
+def test_witness_copy_sets_only_inputs(src: Path, tmp_path: Path):
+    before = sha(src)
+    dest = write_witness_copy(src, "Pricing", WITNESS, tmp_path / "out" / "w.xlsx")
+    new, old = cells(dest), cells(src)
+    assert new["B4"] == 101 and type(new["B4"]) is int
+    assert new["B5"] is True and new["B6"] is True
+    for ref in ("B5", "B6"):
+        assert re.search(rf'<c r="{ref}"[^>]*t="b"', sheet_xml(dest))
+    assert {k: v for k, v in new.items() if k not in WITNESS} == {
+        k: v for k, v in old.items() if k not in WITNESS
+    }
+    assert any(isinstance(v, str) and v.startswith("=") for v in new.values())
+    assert sha(src) == before
+
+
+def test_witness_object_accepted(src: Path, tmp_path: Path):
+    import compiler.replay as replay
+
+    w = replay.Witness(
+        inputs=dict(WITNESS), cells={}, violation_kind="policy_false", minimal=True,
+        minimality_reason=None, smtlib_witness="", smtlib_below=None,
+    )
+    dest = write_witness_copy(src, "Pricing", w, tmp_path / "w.xlsx")
+    assert cells(dest)["B4"] == 101
+
+
+# ---- source protection ----------------------------------------------------
+
+def test_dest_equal_to_src_refused(src: Path):
+    before = sha(src)
+    with pytest.raises(ValueError):
+        write_witness_copy(src, "Pricing", WITNESS, src, overwrite=True)
+    assert sha(src) == before
+
+
+def test_dest_dotdot_alias_refused(src: Path):
+    before = sha(src)
+    alias = src.parent / "sub" / ".." / src.name
+    (src.parent / "sub").mkdir()
+    with pytest.raises(ValueError):
+        write_witness_copy(src, "Pricing", WITNESS, alias, overwrite=True)
+    assert sha(src) == before
+
+
+def test_dest_symlink_refused(src: Path, tmp_path: Path):
+    before = sha(src)
+    link = tmp_path / "sym.xlsx"
+    link.symlink_to(src)
+    with pytest.raises(ValueError):
+        write_witness_copy(src, "Pricing", WITNESS, link, overwrite=True)
+    assert link.is_symlink() and sha(src) == before
+
+
+def test_dest_hardlink_refused(src: Path, tmp_path: Path):
+    before = sha(src)
+    link = tmp_path / "hard.xlsx"
+    os.link(src, link)
+    with pytest.raises(ValueError):
+        write_witness_copy(src, "Pricing", WITNESS, link, overwrite=True)
+    assert sha(src) == before and sha(link) == before
+
+
+def test_dest_directory_and_existing_file(src: Path, tmp_path: Path):
+    with pytest.raises(ValueError):
+        write_witness_copy(src, "Pricing", WITNESS, tmp_path)
+    other = tmp_path / "other.xlsx"
+    other.write_bytes(b"keep")
+    with pytest.raises(FileExistsError):
+        write_witness_copy(src, "Pricing", WITNESS, other)
+    assert other.read_bytes() == b"keep"
+    write_witness_copy(src, "Pricing", WITNESS, other, overwrite=True)
+    assert cells(other)["B4"] == 101
+
+
+# ---- input validation -----------------------------------------------------
+
+@pytest.mark.parametrize(
+    "inputs",
+    [{"B4": True}, {"B5": 1}, {"B4": 1.5}, {"b4": 5}, {"B4": "5"}, {}],
+)
+def test_bad_inputs(src: Path, tmp_path: Path, inputs):
+    with pytest.raises(ValueError):
+        write_witness_copy(src, "Pricing", inputs, tmp_path / "w.xlsx")
+
+
+def test_formula_input_cell_rejected(src: Path, tmp_path: Path):
+    with pytest.raises(ValueError, match="formula"):
+        write_witness_copy(src, "Pricing", {"B19": 5}, tmp_path / "w.xlsx")
+    assert not (tmp_path / "w.xlsx").exists()
+
+
+def test_unknown_sheet(src: Path, tmp_path: Path):
+    with pytest.raises(ValueError):
+        write_witness_copy(src, "Nope", WITNESS, tmp_path / "w.xlsx")
+
+
+# ---- missing Calc ---------------------------------------------------------
+
+def test_missing_calc(monkeypatch, tmp_path: Path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.delenv("PROOFSHEET_SOFFICE", raising=False)
+    monkeypatch.setenv("PATH", str(empty))
+    f = tmp_path / "a.xlsx"
+    f.write_bytes(b"x")
+    with pytest.raises(ReplayUnavailable, match="PROOFSHEET_SOFFICE"):
+        recalc_with_calc(f, tmp_path / "o")
+    with pytest.raises(ReplayUnavailable):
+        recalc_with_calc(f, tmp_path / "o", soffice=str(tmp_path / "nonexistent"))
+    monkeypatch.setenv("PROOFSHEET_SOFFICE", str(tmp_path / "nonexistent"))
+    with pytest.raises(ReplayUnavailable, match="PROOFSHEET_SOFFICE"):
+        recalc_with_calc(f, tmp_path / "o")
+
+
+# ---- failing Calc (fake executables) --------------------------------------
+
+PRELUDE = """#!{py}
+import sys, shutil, time
+args = sys.argv[1:]
+outdir = args[args.index("--outdir") + 1]
+inp = args[-1]
+"""
+
+BEHAVIOURS = {
+    "exit1": "sys.stderr.write('boom-from-fake'); sys.exit(1)",
+    "nothing": "sys.exit(0)",
+    "garbage": "import os; open(os.path.join(outdir, os.path.basename(inp)), 'wb').write(b'not a zip')",
+    "wrongsheets": (
+        "import os, openpyxl; wb = openpyxl.Workbook(); wb.active.title = 'Other'; "
+        "wb.save(os.path.join(outdir, os.path.basename(inp)))"
+    ),
+    "sleep": "time.sleep(10)",
+}
+
+
+@pytest.mark.parametrize("kind", sorted(BEHAVIOURS))
+def test_failed_calc_raises_and_keeps_previous_output(kind: str, src: Path, tmp_path: Path):
+    fake = tmp_path / "fake-soffice"
+    fake.write_text(PRELUDE.format(py=sys.executable) + BEHAVIOURS[kind] + "\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    witness = write_witness_copy(src, "Pricing", WITNESS, tmp_path / "w.xlsx")
+    out = tmp_path / "out"
+    out.mkdir()
+    stale = out / "w_recalc.xlsx"
+    stale.write_bytes(b"stale")
+    with pytest.raises(RecalcFailed) as ei:
+        recalc_with_calc(witness, out, soffice=str(fake), timeout=1)
+    if kind == "exit1":
+        assert "boom-from-fake" in str(ei.value)
+    assert stale.read_bytes() == b"stale"
+    assert [p.name for p in out.iterdir()] == ["w_recalc.xlsx"]
+
+
+def test_output_path_equal_to_input_refused(tmp_path: Path):
+    f = tmp_path / "a_recalc.xlsx"
+    f.write_bytes(b"x")
+    # input is already named like the output; its stem would map onto itself
+    # only when stem + _recalc == name, so use a/a_recalc.xlsx -> a_recalc_recalc.xlsx (allowed)
+    fake = tmp_path / "fake"
+    fake.write_text("#!/bin/sh\nexit 1\n")
+    fake.chmod(0o755)
+    with pytest.raises(RecalcFailed):
+        recalc_with_calc(f, tmp_path, soffice=str(fake))
+    assert f.read_bytes() == b"x"
+
+
+# ---- integration with real LibreOffice ------------------------------------
+
+def _real_soffice() -> str | None:
+    try:
+        from compiler.replay import _resolve_soffice
+
+        return _resolve_soffice(None)
+    except ReplayUnavailable:
+        return None
+
+
+@pytest.mark.integration
+def test_calc_replay_original(src: Path, tmp_path: Path):
+    soffice = _real_soffice()
+    if soffice is None:
+        pytest.skip("LibreOffice not found; set PROOFSHEET_SOFFICE")
+    before = sha(src)
+
+    w101 = write_witness_copy(src, "Pricing", WITNESS, tmp_path / "w101.xlsx")
+    out = recalc_with_calc(w101, tmp_path / "out", soffice=soffice)
+    assert out.name == "w101_recalc.xlsx" and out != w101
+    v = load_workbook(out, data_only=True)["Pricing"]
+    got = (v["B19"].value, v["B20"].value, v["B21"].value)
+    print(f"CALC REPLAY original@101,annual,referral: B19={got[0]} B20={got[1]} B21={got[2]}")
+    assert got == (5500, 4500, 1120)
+    f = load_workbook(out)["Pricing"]
+    assert v["B5"].value is True and v["B6"].value is True
+    assert isinstance(f["B19"].value, str) and f["B19"].value.startswith("=")
+    assert f["B19"].value == load_workbook(src)["Pricing"]["B19"].value
+
+    w100 = write_witness_copy(src, "Pricing", {**WITNESS, "B4": 100}, tmp_path / "w100.xlsx")
+    out100 = recalc_with_calc(w100, tmp_path / "out", soffice=soffice)
+    b19 = load_workbook(out100, data_only=True)["Pricing"]["B19"].value
+    print(f"CALC REPLAY original@100,annual,referral: B19={b19}")
+    assert b19 == 7500
+    assert sha(src) == before
+
+
+# ---- float-valued whole-number counts -------------------------------------
+
+def float_count_workbook(path: Path, value: float) -> Path:
+    wb = load_workbook(FIXTURE)
+    wb["Pricing"]["B4"].value = value
+    wb.save(path)
+    if type(load_workbook(path)["Pricing"]["B4"].value) is not float:
+        # openpyxl normalised the value; patch the sheet XML to store a float literal
+        tmp = path.with_suffix(".patched")
+        with zipfile.ZipFile(path) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "xl/worksheets/sheet1.xml":
+                    data = re.sub(rb'(<c r="B4"[^>]*>)<v>[^<]*</v>', rb"\1<v>%r</v>" % value, data)
+                zout.writestr(item, data)
+        tmp.replace(path)
+    assert type(load_workbook(path)["Pricing"]["B4"].value) is float
+    return path
+
+
+def test_float_source_count_accepted_and_written_as_int(tmp_path: Path):
+    srcf = float_count_workbook(tmp_path / "f.xlsx", 50.0)
+    dest = write_witness_copy(srcf, "Pricing", WITNESS, tmp_path / "w.xlsx")
+    assert type(load_workbook(dest)["Pricing"]["B4"].value) is int
+    assert load_workbook(dest)["Pricing"]["B4"].value == 101
+    assert re.search(r'<c r="B4"[^>]*><v>101</v>', sheet_xml(dest))
+
+
+def test_fractional_source_count_rejected(tmp_path: Path):
+    srcf = float_count_workbook(tmp_path / "f.xlsx", 50.5)
+    with pytest.raises(ValueError):
+        write_witness_copy(srcf, "Pricing", WITNESS, tmp_path / "w.xlsx")
+    assert not (tmp_path / "w.xlsx").exists()
+
+
+def test_numeric_source_flag_rejected(src: Path, tmp_path: Path):
+    wb = load_workbook(src)
+    wb["Pricing"]["B5"].value = 1
+    wb.save(src)
+    with pytest.raises(ValueError):
+        write_witness_copy(src, "Pricing", WITNESS, tmp_path / "w.xlsx")
+
+
+# ---- existing output survives a failed retry ------------------------------
+
+@pytest.mark.parametrize("kind", ["exit1", "garbage"])
+def test_failed_retry_preserves_existing_output(kind: str, src: Path, tmp_path: Path):
+    fake = tmp_path / "fake-soffice"
+    fake.write_text(PRELUDE.format(py=sys.executable) + BEHAVIOURS[kind] + "\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    witness = write_witness_copy(src, "Pricing", WITNESS, tmp_path / "w.xlsx")
+    out = tmp_path / "out"
+    out.mkdir()
+    existing = out / "w_recalc.xlsx"
+    shutil.copyfile(FIXTURE, existing)
+    digest = sha(existing)
+    with pytest.raises(RecalcFailed):
+        recalc_with_calc(witness, out, soffice=str(fake), timeout=5)
+    assert sha(existing) == digest
+    assert [p.name for p in out.iterdir()] == ["w_recalc.xlsx"]
+
+
+@pytest.mark.integration
+def test_calc_replay_keeps_previous_output_on_failure(src: Path, tmp_path: Path):
+    soffice = _real_soffice()
+    if soffice is None:
+        pytest.skip("LibreOffice not found; set PROOFSHEET_SOFFICE")
+    w = write_witness_copy(src, "Pricing", WITNESS, tmp_path / "w.xlsx")
+    out = tmp_path / "out"
+    first = recalc_with_calc(w, out, soffice=soffice)
+    digest = sha(first)
+    fake = tmp_path / "fake"
+    fake.write_text("#!/bin/sh\nexit 1\n")
+    fake.chmod(0o755)
+    with pytest.raises(RecalcFailed):
+        recalc_with_calc(w, out, soffice=str(fake))
+    assert sha(first) == digest
+    assert [p.name for p in out.iterdir()] == ["w_recalc.xlsx"]
+
+
+# ---- unrelated sheet with an empty-string formula -------------------------
+
+@pytest.mark.integration
+def test_calc_replay_notes_sheet(src: Path, tmp_path: Path):
+    soffice = _real_soffice()
+    if soffice is None:
+        pytest.skip("LibreOffice not found; set PROOFSHEET_SOFFICE")
+    wb = load_workbook(src)
+    wb.create_sheet("Notes")["A1"].value = '=""'
+    wb.save(src)
+    w = write_witness_copy(src, "Pricing", WITNESS, tmp_path / "w.xlsx")
+    assert "Notes" in load_workbook(w).sheetnames
+    out = recalc_with_calc(w, tmp_path / "out", soffice=soffice)
+    v = load_workbook(out, data_only=True)
+    got = (v["Pricing"]["B19"].value, v["Pricing"]["B20"].value, v["Pricing"]["B21"].value)
+    print(f"CALC REPLAY notes-sheet@101: B19={got[0]} B20={got[1]} B21={got[2]}")
+    assert got == (5500, 4500, 1120)
+    assert str(load_workbook(out)["Notes"]["A1"].value).startswith("=")
+    assert v["Notes"]["A1"].value in ("", None)

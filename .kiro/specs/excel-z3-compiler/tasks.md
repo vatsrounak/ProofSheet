@@ -152,7 +152,7 @@ Three themes from the revised design run through the plan:
   - [x] 6.1 Implement `backend/compiler/display.py`
     - Cents to dollars and basis points to percent, half-up to one decimal, display only
     - _Requirements: 10.4_
-  - [ ] 6.2 Implement workbook copy and recalculation in `backend/compiler/replay.py`
+  - [x] 6.2 Implement workbook copy and recalculation in `backend/compiler/replay.py`
     - `write_witness_copy` changes only B4, B5, B6 through openpyxl and refuses an output path equal to the source
     - `recalc_with_calc` runs `soffice --headless --convert-to xlsx` with an argument list and an isolated profile
     - Report replay unavailable when `soffice` is missing, using `PROOFSHEET_SOFFICE` or `PATH`

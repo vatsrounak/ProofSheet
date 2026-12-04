@@ -433,18 +433,21 @@ class ReplayResult:
 
 def evaluate_at_witness(wb: LoadedWorkbook, asts: Mapping[str, Node], inputs: Mapping[str, int | bool],
                         cells: Sequence[str] = REPORT_CELLS) -> dict[str, CellEvaluation]: ...
-def write_witness_copy(src: Path, sheet: str, witness: Witness, dest: Path) -> Path: ...
-def recalc_with_calc(path: Path, out_dir: Path, soffice: str | None = None) -> Path: ...
+def write_witness_copy(src: Path, sheet: str, witness_or_inputs: Witness | Mapping[str, int | bool],
+                       dest: Path, *, overwrite: bool = False) -> Path: ...
+def recalc_with_calc(path: Path, out_dir: Path, soffice: str | None = None, timeout: float = 120) -> Path: ...
 def compare_with_calc(evals: Mapping[str, CellEvaluation], recalculated: Path, sheet: str,
                       policy_cone: frozenset[str]) -> ReplayResult: ...
 ```
+
+`write_witness_copy` preserves the source workbook and formula text. `recalc_with_calc` uses a fresh profile and a staging directory inside the output folder. It checks that the generated workbook opens and retains the input's sheet list before replacing the previous `*_recalc.xlsx` atomically. Failed conversion leaves earlier output intact. Calc-value availability is checked per report cell during comparison.
 
 `evaluate_at_witness` builds each report cell's own cone, compiles it, pins the inputs to the witness values, and reads the exact value and definedness from the model. A report cell whose own cone is unsupported or circular is `unavailable` with that reason. It does not affect other report cells or the verdict. Evaluation is independent of the checked policy's cone: B22 and B24 are evaluated even for the discount policy, whose cone excludes them.
 
 Effect on the verdict:
 - A mismatch or unavailable cell outside the checked policy's cone is reported with its reason and never changes that policy's verdict.
 - A mismatch at a cell inside the cone (`cone_mismatches` non-empty) means the compiled model disagrees with Calc on a cell the verdict depends on. This is a compiler fault, so the verdict is replaced with Unable to verify, the reason names the cell and both values, and the original verdict and witness are kept in the result for diagnosis.
-- An unavailable cell inside the cone cannot occur, because an unsupported or circular cone already returned Unable to verify before replay.
+- An unsupported or circular cell inside the policy cone blocks verification before replay. A missing Calc value is recorded as `calc_unavailable` for the affected report cell.
 - WHEN Calc is missing, every cell is `calc_unavailable` and the verdict is unchanged.
 
 ### Component 8: display.py and cli.py
