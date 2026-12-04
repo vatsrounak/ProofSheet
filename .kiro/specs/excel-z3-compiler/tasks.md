@@ -148,7 +148,7 @@ Three themes from the revised design run through the plan:
     - **Property 11: Exported query fidelity**, including results with `minimal = false`: the saved witness's `smtlib_witness` replays sat and pins the saved inputs, `smtlib_below` is absent, and `minimality_reason` is non-empty, wherever the unknown occurs after the first sat (binary search, Boolean fixing, pinned re-solve, or below-witness query)
     - **Validates: Requirements 4.7, 6.7, 6.8, 6.9, 6.10, 6.11, 6.12, 6.13**
 
-- [ ] 6. Workbook replay and CLI
+- [x] 6. Workbook replay and CLI
   - [x] 6.1 Implement `backend/compiler/display.py`
     - Cents to dollars and basis points to percent, half-up to one decimal, display only
     - _Requirements: 10.4_
@@ -190,43 +190,44 @@ Three themes from the revised design run through the plan:
     - Add a unary-plus case: a derived workbook with `=+B5` in a report cell, replayed with B5 = TRUE, where Calc returns Boolean TRUE and the compiler evaluation (a Bool operand kept as Bool) matches
     - Report as skipped when `soffice` is absent
     - _Requirements: 9.3, 9.4, 9.6, 11.6_
-  - [ ] 6.10 Write property test for replay agreement
+  - [x] 6.10 Write property test for replay agreement
     - **Property 7: Replay agreement**
     - **Validates: Requirements 9.3, 9.4, 9.6, 9.9**
   - [x] 6.11 Write property test for replay independence
     - **Property 12: Replay independence**
     - **Validates: Requirements 3.5, 9.10**
 
-- [ ] 7. Regression tests
-  - [ ] 7.1 Write exhaustive oracle enumeration tests
+- [x] 7. Regression tests
+  - [x] 7.1 Write exhaustive oracle enumeration tests
     - For each fixture (including `pricing_rev1b_threshold150.xlsx`) and each check, enumerate all 20,000 Domain points with the oracle and confirm verdict, witness, minimality, and verified soundness
     - Confirm Failing_Set sizes: 4,900 points for original and cap-only margin, 0 for cap-only discount and repaired, and 4,850 for rev1b
     - _Requirements: 11.3, 6.1, 6.2, 5.3_
-  - [ ] 7.2 Write property tests for witness minimality and verified soundness
+  - [x] 7.2 Write property tests for witness minimality and verified soundness
     - **Property 3: Witness minimality**
     - **Property 4: Verified soundness**
     - **Validates: Requirements 6.1, 6.2, 5.3, 8.1**
-  - [ ] 7.3 Write edit sensitivity tests in `backend/tests/test_edit_sensitivity.py`
+  - [x] 7.3 Write edit sensitivity tests in `backend/tests/test_edit_sensitivity.py`
     - Original to cap-only (edit B19 of a copy): the discount policy changes from "Violation found" at 101, TRUE, TRUE (4,900 Failing_Set points) to "Verified for the stated inputs" (empty Failing_Set)
     - Original to `pricing_rev1b_threshold150.xlsx`: both policies stay "Violation found", the smallest Witness moves from 101, TRUE, TRUE to 151, TRUE, TRUE, and the Failing_Set shrinks from 4,900 to 4,850 points
     - Edit B10 and B11 and confirm verdicts change accordingly. Edit B24 and a label cell and confirm the policy Verdicts, Witnesses, and proofs are unchanged
     - Confirm that when an edit changes the oracle Failing_Set, the compiled Failing_Set, smallest Witness, or proof changes
     - **Property 8: Edit sensitivity**
     - **Validates: Requirements 4.6, 11.4, 11.8, 11.9**
-  - [ ] 7.4 Write Unable to verify completeness and source immutability tests
+  - [x] 7.4 Write Unable to verify completeness and source immutability tests
     - **Property 9: Unable to verify completeness**
     - **Property 10: Source immutability**
     - **Validates: Requirements 3.2, 3.3, 5.4, 2.6, 9.2**
-  - [ ] 7.5 Confirm the regression suite runs offline
+  - [x] 7.5 Confirm the regression suite runs offline
     - Run the full suite with network access disabled and confirm that only the Calc integration tests may be skipped
     - _Requirements: 11.7, 11.5, 11.6_
-  - [ ] 7.6 Write a fixture-wide exported query sweep in `backend/tests/test_query_sweep.py`
+  - [x] 7.6 Write a fixture-wide exported query sweep in `backend/tests/test_query_sweep.py`
     - Run `verify` over every fixture and load every Witness_Query, Below_Witness_Query, and proof query from `result.json` into a fresh solver, expecting sat, unsat, and unsat respectively
     - **Property 11: Exported query fidelity**
     - **Validates: Requirements 11.10, 11.12, 6.7, 6.8, 6.9**
 
 - [ ] 8. Checkpoint: run the suite and review
   - Run `pytest backend/tests` and the CLI against each fixture, confirm the verdict matrix in `design.md`, and ask the user whether any questions remain before the next spec (API, Auto-Heal, UI, MCP)
+  - The full backend suite passed with LibreOffice enabled, and the CLI matrix was verified. The spec handoff remains open.
 
 ## Task Dependency Graph
 
