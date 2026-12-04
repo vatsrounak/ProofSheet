@@ -1,0 +1,12 @@
+.venv
+node_modules
+**/node_modules
+.git
+.agents
+.pytest_cache
+.hypothesis
+**/__pycache__
+**/*.pyc
+**/design.md.bak-*
+semantic-review
+frontend/dist
