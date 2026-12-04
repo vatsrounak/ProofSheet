@@ -423,6 +423,28 @@
         "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
         "timestamp": 1796384994551
       }
+    ],
+    "5.4 Implement `verify_preserved` and `verify_all`": [
+      {
+        "executionId": "e44cd13b-46c7-4198-8e3e-46de70d186ad",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796385984032
+      },
+      {
+        "executionId": "e44cd13b-46c7-4198-8e3e-46de70d186ad",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796386164148
+      },
+      {
+        "executionId": "afd115c1-4c88-4b26-9bd6-81d5eb6ce0dd",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796386400151
+      },
+      {
+        "executionId": "afd115c1-4c88-4b26-9bd6-81d5eb6ce0dd",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796386541129
+      }
     ]
   }
 }

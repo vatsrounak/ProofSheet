@@ -352,12 +352,14 @@ Verdict = Literal["Violation found", "Verified for the stated inputs", "Unable t
 class Witness:
     inputs: dict[str, int | bool]         # {"B4": 101, "B5": True, "B6": True}
     cells: dict[str, Fraction | bool | None]   # exact values on the witness, None means error
-    violation_kind: Literal["policy_false", "target_undefined"]   # target_undefined when the target or threshold is undefined at this witness, else policy_false; computed from this witness's own cell definedness
-    undefined_cell: str | None            # target or threshold cell undefined at the witness (target first); None for policy_false
+    violation_kind: Literal["policy_false", "target_undefined", "quote_changed", "quote_undefined"]   # target_undefined when the target or threshold is undefined at this witness, else policy_false; computed from this witness's own cell definedness. quote_changed and quote_undefined are used only by verify_preserved
+    undefined_cell: str | None            # target or threshold cell undefined at the witness (target first); for quote_undefined, the quote cell; None for policy_false and quote_changed
     minimal: bool                         # True only when the below-witness query was proven unsat (or the witness is at the domain minimum)
     minimality_reason: str | None         # set when minimal is False: the query name and the solver's reason_unknown(), read before that query's scope was popped
     smtlib_witness: str                   # Witness_Query, rendered from the saved input values and the compiled assertions (cell definitions, domain, violation, one equality per input). Built as text, not captured from a successful check. Replays as sat
     smtlib_below: str | None              # Below_Witness_Query: cell definitions, domain, violation, and minimized input <= witness-1; captured after its check and before its pop; replays as unsat. None when minimal is False or the witness is at the domain minimum
+    baseline_quote: Fraction | None = None    # preservation only (None for policy checks); exact baseline quote at the witness, always defined because only baseline-compliant deals can violate
+    candidate_quote: Fraction | None = None   # preservation only; exact candidate quote at the witness. None means the candidate quote is undefined (an Excel error)
 
 @dataclass(frozen=True)
 class SavedSat:
@@ -379,13 +381,20 @@ class CheckResult:
     reason: str | None                    # required when verdict is Unable to verify
     affected_cell: str | None
     smtlib_proof: str | None              # for Verified: the unsat query
-    warnings: tuple[str, ...]             # for example cached value differs from recomputed value
+    warnings: tuple[str, ...] = ()        # for example cached value differs from recomputed value
+    baseline_sha256: str | None = None    # preservation only (None for policy checks)
+    baseline_name: str | None = None      # preservation only (None for policy checks)
 
 def verify_policy(wb, ruleset, policy, solver_factory=default_solver) -> CheckResult: ...
 def verify_defined(wb, ruleset, check, solver_factory=default_solver) -> CheckResult: ...
-def verify_preserved(base_wb, cand_wb, ruleset, target_cell="B19", solver_factory=default_solver) -> CheckResult: ...
+def verify_preserved(base_wb, cand_wb, ruleset, target_cell="B19", solver_factory=default_solver,
+                     *, base_namespace="base", cand_namespace="cand") -> CheckResult: ...
 def verify_all(wb, ruleset, solver_factory=default_solver) -> list[CheckResult]: ...
 ```
+
+For a preservation result, `baseline_name` and `baseline_sha256` identify the baseline workbook, and `workbook_name` and `workbook_sha256` identify the candidate. All four are set on every preservation verdict, including Unable to verify. `baseline_name` and `baseline_sha256` are None on policy and definedness results. Per-cell witness values for preservation are keyed `baseline!<cell>` and `candidate!<cell>`. For an undefined candidate quote, the witness has `candidate_quote` None, `violation_kind` `quote_undefined`, and `undefined_cell` set to the quote cell.
+
+`verify_preserved` raises `ValueError` before workbook validation or compilation if either namespace is invalid or the two namespaces are equal. Distinct valid namespaces keep the formula symbols for the two revisions separate.
 
 `solver_factory` is a seam. Production code returns a `z3.Solver` with `timeout=3000`. Tests inject a solver that returns `unknown` to exercise that path.
 
@@ -735,12 +744,17 @@ For `=100/(B4-250)`, `defined(B24)` is `B4 − 250 ≠ 0`, so the smallest viola
 ```pascal
 ALGORITHM verifyPreserved(base, cand, ruleset)
 BEGIN
+  REQUIRE valid, distinct namespaces (for example "base" and "cand"); otherwise raise ValueError
   run steps (a) to (c) of the check driver for base and for cand, with reports for
   the B19 target and for both policies' targets and cell thresholds in base;
   a blocker or invalid mapped input in either workbook returns Unable to verify
   naming the workbook (base or candidate), the first blocker, and the reason
-  REQUIRE the two namespaces differ (for example "base" and "cand"); equal namespaces are rejected
-  compile base with namespace "base" and cand with namespace "cand", sharing the mapped input symbols
+  compile base and cand with their respective namespaces, sharing the mapped input symbols
+  IF the quote cell compiles to a nonnumeric (Boolean) sort in either workbook THEN
+    RETURN Unable to verify with the quote cell as affected cell and a reason naming the workbook
+    ("baseline workbook: ..." or "candidate workbook: ..."), checking the baseline first;
+    this happens before any solver is created
+  END IF
   check base domain satisfiability (domain constraints and both compiled assertion sets, before the violation);
     unsat gives Unable to verify (empty domain)
   bothOK ← defined(base.B19) AND policyHolds(base, discount_cap) AND policyHolds(base, margin_floor)
@@ -751,8 +765,10 @@ END
 ```
 
 **Postconditions:**
-- Verified means no domain deal that satisfied both policies in the baseline has a different quoted price in the candidate.
-- A Violation found witness is a compliant baseline deal whose quote changed.
+- Verified means every deal with a defined baseline quote that satisfies both baseline policies has the same defined quote in the candidate.
+- A Violation found witness is a compliant baseline deal whose quote changed or whose candidate quote is undefined.
+- A nonnumeric quote (Boolean sort) in either workbook returns Unable to verify with the quote cell as affected cell and a reason prefixed "baseline workbook: " or "candidate workbook: ", baseline first, before any solver is created.
+- Workbook-specific failures identify the baseline or candidate. An empty domain or solver `unknown` before a witness is found applies to the combined check and has no workbook prefix.
 
 ### Replay
 

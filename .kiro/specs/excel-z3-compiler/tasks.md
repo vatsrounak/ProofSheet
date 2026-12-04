@@ -103,7 +103,7 @@ Three themes from the revised design run through the plan:
     - For every query after the first sat (binary search, Boolean fixing, pinned re-solve, Below_Witness_Query), read `reason_unknown()` after `check()` and before the matching `pop()`
     - On unknown from any of those queries, return "Violation found" with the saved witness (inputs, cell values, and its Witness_Query), `minimal = false`, a Minimality_Reason naming the query and the captured solver reason, and no Below_Witness_Query
     - _Requirements: 6.1, 6.2, 6.5, 6.6, 6.7, 6.8, 6.10, 6.11, 6.12, 6.13, 6.14, 7.4, 4.7_
-  - [ ] 5.4 Implement `verify_preserved` and `verify_all`
+  - [x] 5.4 Implement `verify_preserved` and `verify_all`
     - Compile baseline and candidate with distinct revision namespaces (for example "base" and "cand") over shared input symbols, and reject equal namespaces before compiling
     - Check the combined base Domain for satisfiability before the violation query, as in task 5.2
     - Search for the smallest baseline-compliant deal whose quote changes, reporting both quotes

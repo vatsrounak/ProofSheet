@@ -6,7 +6,7 @@ verdict and its sat model is saved. The search then returns the smallest
 violating deal over undefined-target, undefined-threshold and failed-comparison
 points together, or falls back to the saved witness on any unknown.
 
-Not here yet (TODO): ``verify_preserved`` and ``verify_all`` (Task 5.4).
+``verify_preserved`` and ``verify_all`` are Task 5.4.
 
 Choices
 -------
@@ -55,8 +55,10 @@ from .depgraph import ConeReport, build_graph, cell_key, cone_of, parse_workbook
 from .ruleset import CheckSpec, PolicySpec, Ruleset, validate_ruleset
 from .workbook import LoadedWorkbook
 from .z3_compile import (
+    _check_namespace,
     SOLVER_TIMEOUT_MS,
     CompileError,
+    Compiled,
     Term,
     capture_query,
     compile_cone,
@@ -71,8 +73,10 @@ __all__ = [
     "Witness",
     "default_solver",
     "domain_text",
+    "verify_all",
     "verify_defined",
     "verify_policy",
+    "verify_preserved",
 ]
 
 Verdict = Literal["Violation found", "Verified for the stated inputs", "Unable to verify"]
@@ -87,12 +91,18 @@ default_solver: SolverFactory = new_solver  # z3.Solver with the 3000 ms timeout
 class Witness:
     inputs: dict[str, int | bool]
     cells: dict[str, Fraction | bool | None]  # None means an Excel error
-    violation_kind: Literal["policy_false", "target_undefined"]
+    # "quote_changed" and "quote_undefined" are used only by verify_preserved.
+    violation_kind: Literal["policy_false", "target_undefined", "quote_changed", "quote_undefined"]
     minimal: bool
     minimality_reason: str | None
     smtlib_witness: str
     smtlib_below: str | None
-    undefined_cell: str | None = None  # set for target_undefined
+    undefined_cell: str | None = None  # set for target_undefined and quote_undefined
+    # Preservation only (None for policy checks). baseline_quote is always defined at a
+    # witness, because only baseline-compliant deals can violate. candidate_quote None
+    # means the candidate quote is an Excel error at the witness.
+    baseline_quote: Fraction | None = None
+    candidate_quote: Fraction | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +127,11 @@ class CheckResult:
     affected_cell: str | None
     smtlib_proof: str | None
     warnings: tuple[str, ...] = ()
+    # Preservation results only (None for policy checks). ``workbook_sha256`` and
+    # ``workbook_name`` then identify the candidate, and these identify the baseline.
+    # They are set in every preservation result, whatever the verdict.
+    baseline_sha256: str | None = None
+    baseline_name: str | None = None
 
 
 def domain_text(ruleset: Ruleset) -> str:
@@ -134,10 +149,15 @@ class _Ctx:
     check_id: str
     rule_text: str
     domain: str
-    wb: LoadedWorkbook
+    wb: LoadedWorkbook  # the checked workbook; the candidate for a preservation check
+    baseline: LoadedWorkbook | None = None
 
     def result(self, verdict: Verdict, **kw) -> CheckResult:
         fields = dict(witness=None, reason=None, affected_cell=None, smtlib_proof=None)
+        if self.baseline is not None:
+            fields.update(
+                baseline_sha256=self.baseline.sha256, baseline_name=Path(self.baseline.path).name
+            )
         fields.update(kw)
         return CheckResult(
             check_id=self.check_id,
@@ -264,27 +284,47 @@ def _run(
     if comparison is None:
         violation = z3.Not(t_target.defined)
     else:
-        if threshold_cell is not None:
-            t_thr = compiled.cells[threshold_cell]
-        else:
-            t_thr = Term(z3.RealVal(threshold_value), z3.BoolVal(True), "num")
-        if t_target.sort != t_thr.sort:
-            def kind(t: Term) -> str:
-                return "bool" if t.sort == "bool" else "number"
-
-            thr_name = threshold_cell if threshold_cell is not None else str(threshold_value)
-            return ctx.unable(
-                f"cannot compare {target} ({kind(t_target)}) with {thr_name} ({kind(t_thr)}) using {comparison}",
-                target,
-            )
-        cmp = _compare(comparison, _num(t_target), _num(t_thr))
+        parts, problem = _policy_parts(
+            compiled.cells, target, comparison, threshold_cell, threshold_value
+        )
+        if parts is None:
+            return ctx.unable(problem, target)
+        t_target, t_thr, cmp = parts
         violation = z3.Or(
             z3.Not(t_target.defined),
             z3.Not(t_thr.defined),
             z3.And(t_target.defined, t_thr.defined, z3.Not(cmp)),
         )
     domain = domain_constraints(ruleset.inputs, compiled)
+    thr = threshold_cell if comparison is not None else None
+    return _solve(
+        ctx, solver_factory, compiled, ruleset, domain, violation,
+        lambda inputs, cells, **kw: _make_witness(
+            inputs, cells, target=target, threshold_cell=thr, **kw
+        ),
+    )
 
+
+def _policy_parts(cells, target, comparison, threshold_cell, threshold_value):
+    """(target term, threshold term, comparison formula), None and a reason on a sort mismatch."""
+    t_target = cells[target]
+    if threshold_cell is not None:
+        t_thr = cells[threshold_cell]
+    else:
+        t_thr = Term(z3.RealVal(threshold_value), z3.BoolVal(True), "num")
+    if t_target.sort != t_thr.sort:
+        def kind(t: Term) -> str:
+            return "bool" if t.sort == "bool" else "number"
+
+        thr_name = threshold_cell if threshold_cell is not None else str(threshold_value)
+        return None, (
+            f"cannot compare {target} ({kind(t_target)}) with {thr_name} ({kind(t_thr)}) using {comparison}"
+        )
+    return (t_target, t_thr, _compare(comparison, _num(t_target), _num(t_thr))), None
+
+
+def _solve(ctx, solver_factory, compiled, ruleset, domain, violation, make) -> CheckResult:
+    """Steps (e) to (g): domain satisfiability, first violation query, minimal witness."""
     # (e) domain satisfiability
     S = solver_factory()
     S.add(compiled.solver_assertions)
@@ -310,11 +350,9 @@ def _run(
     saved = _save_sat(S.model(), compiled, ruleset)  # before the pop
     S.pop()
 
-    original = _make_witness(
+    original = make(
         saved.inputs,
         saved.cells,
-        target=target,
-        threshold_cell=threshold_cell if comparison is not None else None,
         minimal=False,
         minimality_reason=None,
         smtlib_witness=_render_witness_query(compiled, domain, violation, saved.inputs),
@@ -322,8 +360,7 @@ def _run(
     )
 
     # (g) minimal witness search. Any unknown or unexpected status falls back to `original`.
-    witness = _minimize(S, compiled, ruleset, domain, violation, original, target,
-                        threshold_cell if comparison is not None else None)
+    witness = _minimize(S, compiled, ruleset, domain, violation, original, make)
     return ctx.result("Violation found", witness=witness, affected_cell=witness.undefined_cell)
 
 
@@ -364,7 +401,7 @@ def _query(S, constraints, *, on_sat=None, capture=False):
     return status, reason, text, result
 
 
-def _minimize(S, compiled, ruleset, domain, violation, original: Witness, target, threshold_cell) -> Witness:
+def _minimize(S, compiled, ruleset, domain, violation, original: Witness, make) -> Witness:
     def fallback(step: str, status, reason) -> Witness:
         why = f"{step} returned {status}" + (f": {reason}" if reason else "")
         return dataclasses.replace(original, minimal=False, minimality_reason=why)
@@ -428,11 +465,9 @@ def _minimize(S, compiled, ruleset, domain, violation, original: Witness, target
             return fallback(step, status, reason)
         below = text
 
-    return _make_witness(
+    return make(
         final_inputs,
         cells,
-        target=target,
-        threshold_cell=threshold_cell,
         minimal=True,
         minimality_reason=None,
         smtlib_witness=_render_witness_query(compiled, domain, violation, final_inputs),
@@ -480,4 +515,142 @@ def verify_defined(
     )
 
 
-# TODO(Task 5.4): verify_preserved, verify_all.
+def _label_blocker(rep: ConeReport, role: str, which: str) -> tuple[str, str | None]:
+    b = rep.first_blocker
+    why = _blocker_reason(rep, b, role) if b else "cone is not checkable"
+    return f"{which} workbook: {why}", b
+
+
+def verify_preserved(
+    base_wb: LoadedWorkbook,
+    cand_wb: LoadedWorkbook,
+    ruleset: Ruleset,
+    target_cell: str = "B19",
+    solver_factory: SolverFactory = default_solver,
+    *,
+    base_namespace: str = "base",
+    cand_namespace: str = "cand",
+) -> CheckResult:
+    """Check that every baseline-compliant deal keeps its quoted price in the candidate.
+
+    A deal is baseline-compliant when, in the baseline, the quote is defined and
+    every policy's target and threshold are defined and the comparison holds.
+    Verified means no such deal has a different or undefined candidate quote.
+
+    Choices:
+    * Equal namespaces raise ``ValueError`` before anything else, because the two
+      workbooks' formula symbols would collide. That is a caller error, not a verdict.
+    * Unable to verify reasons start with "baseline workbook:" or "candidate workbook:".
+    * In the result, ``workbook_sha256`` and ``workbook_name`` identify the candidate
+      and ``baseline_sha256`` and ``baseline_name`` identify the baseline.
+    * ``Witness.cells`` is keyed "baseline!<cell>" and "candidate!<cell>". The witness
+      also carries ``baseline_quote`` and ``candidate_quote`` (None means undefined).
+      ``violation_kind`` is "quote_changed" or "quote_undefined".
+    """
+    if base_namespace == cand_namespace:
+        raise ValueError(f"base and candidate namespaces must differ, both are {base_namespace!r}")
+    _check_namespace(base_namespace)
+    _check_namespace(cand_namespace)
+
+    ctx = _Ctx(
+        f"preserve_{target_cell}",
+        f"baseline-compliant deals keep {target_cell}",
+        domain_text(ruleset),
+        cand_wb,
+        baseline=base_wb,
+    )
+
+    # (a) mapped inputs: baseline first, then candidate
+    for which, wb in (("baseline", base_wb), ("candidate", cand_wb)):
+        issues = validate_ruleset(ruleset, wb)
+        if issues:
+            return ctx.unable(f"{which} workbook: {issues[0].reason}", issues[0].cell)
+
+    # (b), (c) cones: base quote, base policies (target then threshold), then candidate quote
+    base_asts = parse_workbook(base_wb)
+    cand_asts = parse_workbook(cand_wb)
+    base_graph = build_graph(base_wb, base_asts)
+    cand_graph = build_graph(cand_wb, cand_asts)
+    input_cells = frozenset(i.cell for i in ruleset.inputs)
+    base_roles = [("quote", target_cell)]
+    for p in ruleset.policies:
+        base_roles.append(("target", p.target))
+        if p.threshold_cell is not None:
+            base_roles.append(("threshold", p.threshold_cell))
+    base_reports: list[ConeReport] = []
+    for role, cell in base_roles:
+        rep = cone_of(base_graph, cell, input_cells)
+        if not rep.checkable:
+            reason, b = _label_blocker(rep, role, "baseline")
+            return ctx.unable(reason, b)
+        base_reports.append(rep)
+    cand_rep = cone_of(cand_graph, target_cell, input_cells)
+    if not cand_rep.checkable:
+        reason, b = _label_blocker(cand_rep, "quote", "candidate")
+        return ctx.unable(reason, b)
+
+    # (d) compile both. Mapped input symbols are shared by name.
+    try:
+        base_c = compile_cone(base_wb, base_asts, _merge(base_reports), ruleset.inputs, namespace=base_namespace)
+    except CompileError as exc:
+        return ctx.unable(f"baseline workbook: {exc.reason}", exc.cell)
+    try:
+        cand_c = compile_cone(cand_wb, cand_asts, cand_rep, ruleset.inputs, namespace=cand_namespace)
+    except CompileError as exc:
+        return ctx.unable(f"candidate workbook: {exc.reason}", exc.cell)
+
+    bq, cq = base_c.cells[target_cell], cand_c.cells[target_cell]
+    # Still before any solver: the factory is only called in _solve. Baseline is reported first.
+    for which, term in (("baseline", bq), ("candidate", cq)):
+        if term.sort != "num":
+            return ctx.unable(
+                f"{which} workbook: quote {target_cell} is not numeric ({term.sort})", target_cell
+            )
+
+    compliant = [bq.defined]
+    for p in ruleset.policies:
+        parts, problem = _policy_parts(
+            base_c.cells, p.target, p.comparison, p.threshold_cell, p.threshold_value
+        )
+        if parts is None:
+            return ctx.unable(f"baseline workbook: {problem}", p.target)
+        t_target, t_thr, cmp = parts
+        compliant.append(z3.And(t_target.defined, t_thr.defined, cmp))
+    unchanged = z3.And(cq.defined, cq.value == bq.value)
+    violation = z3.And(*compliant, z3.Not(unchanged))
+
+    merged = Compiled(
+        solver_assertions=base_c.solver_assertions + cand_c.solver_assertions,
+        cells={
+            **{f"baseline!{c}": t for c, t in base_c.cells.items()},
+            **{f"candidate!{c}": t for c, t in cand_c.cells.items()},
+        },
+        inputs=base_c.inputs,
+        specs=base_c.specs,
+    )
+    domain = domain_constraints(ruleset.inputs, merged)
+
+    def make(inputs, cells, **kw) -> Witness:
+        base_q, cand_q = cells[f"baseline!{target_cell}"], cells[f"candidate!{target_cell}"]
+        undefined = cand_q is None
+        return Witness(
+            inputs=inputs,
+            cells=cells,
+            violation_kind="quote_undefined" if undefined else "quote_changed",
+            undefined_cell=target_cell if undefined else None,
+            baseline_quote=base_q,
+            candidate_quote=cand_q,
+            **kw,
+        )
+
+    return _solve(ctx, solver_factory, merged, ruleset, domain, violation, make)
+
+
+def verify_all(
+    wb: LoadedWorkbook, ruleset: Ruleset, solver_factory: SolverFactory = default_solver
+) -> list[CheckResult]:
+    """Run every policy, then every check, in ruleset order. Each runs independently
+    with its own solver, so one Unable to verify never stops the others."""
+    results = [verify_policy(wb, ruleset, p, solver_factory) for p in ruleset.policies]
+    results += [verify_defined(wb, ruleset, c, solver_factory) for c in ruleset.checks]
+    return results
