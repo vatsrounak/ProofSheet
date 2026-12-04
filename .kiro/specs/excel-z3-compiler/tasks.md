@@ -108,7 +108,7 @@ Three themes from the revised design run through the plan:
     - Check the combined base Domain for satisfiability before the violation query, as in task 5.2
     - Search for the smallest baseline-compliant deal whose quote changes, reporting both quotes
     - _Requirements: 8.3, 8.4, 8.5_
-  - [ ] 5.5 Write acceptance tests for the verdict matrix in `backend/tests/test_verdict_matrix.py`
+  - [x] 5.5 Write acceptance tests for the verdict matrix in `backend/tests/test_verdict_matrix.py`
     - Original: both policies violated at 101, TRUE, TRUE with $55.00, 45.0%, 11.2%
     - Cap-only: discount verified, margin violated at 101, TRUE, TRUE with $60.00, 40.0%, 18.6%
     - Repaired: both verified, and $61.05 and 20.0% at the original witness
@@ -116,7 +116,7 @@ Three themes from the revised design run through the plan:
     - B24: violation at 250 for the unguarded formula, verified for the guarded one
     - Preservation: original to repaired verified, and original to cap-only verified (cap-only changes only deals that violated a policy); a candidate that reprices a compliant deal returns a violation with both quotes
     - _Requirements: 6.1, 6.3, 6.4, 7.1, 7.2, 8.1, 8.2, 8.4, 8.5, 11.9_
-  - [ ] 5.6 Write tests for Unable to verify paths in `backend/tests/test_unable.py`
+  - [x] 5.6 Write tests for Unable to verify paths in `backend/tests/test_unable.py`
     - Unsupported dependency, circular reference, empty domain (min above max), input cell holding a formula, and injected solver `unknown` before any violation is found, each with a non-empty reason and affected cell where applicable
     - Assert independent checks still return verdicts
     - _Requirements: 3.4, 3.5, 5.4, 11.5_
