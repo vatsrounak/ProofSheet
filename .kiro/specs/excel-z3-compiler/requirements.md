@@ -19,7 +19,7 @@ Out of scope, scheduled in later specs: the HTTP API, Auto-Heal, the user interf
 - **Verdict**: one of "Violation found", "Verified for the stated inputs", or "Unable to verify".
 - **Calc**: LibreOffice Calc, run headless to recalculate a workbook copy.
 - **Oracle**: the independently written Fraction-based formula evaluator used in tests.
-- **Failing_Set**: the set of Domain points at which a policy is violated or its target cell is undefined.
+- **Failing_Set**: the set of Domain points at which the policy target is undefined, the threshold is undefined, or the comparison fails with both operands defined.
 - **Report_Cell**: one of B18, B19, B20, B21, B22, and B24, the cells evaluated and compared during replay.
 - **Witness_Query**: the SMT-LIB query containing the cell definitions, the Domain, the violation condition, and one equality per input pinning it to the returned Witness value.
 - **Below_Witness_Query**: the SMT-LIB query containing the cell definitions, the Domain, the violation condition, and the bound that the minimized input is at most the Witness value minus one.
@@ -126,6 +126,7 @@ Out of scope, scheduled in later specs: the HTTP API, Auto-Heal, the user interf
 11. WHEN the first violation query returns sat, THE Compiler SHALL save the exact input values and the exact cone cell values from that model before running any other query, and SHALL leave the saved values unchanged for the rest of the check.
 12. THE Compiler SHALL build each Witness_Query as SMT-LIB text from the compiled assertions and the saved or final input values, without requiring a further successful solver check.
 13. WHEN a solver query returns unknown, THE Compiler SHALL read the solver's reason for unknown before the scope of that query is popped.
+14. WHEN a policy check has violating points of more than one kind (undefined target, undefined threshold, or failed comparison with both defined), THE Compiler SHALL apply the ordering of criteria 6.1 and 6.2 across all kinds together, and WHEN criterion 6.5 returns the saved first-sat Witness, THE Compiler SHALL classify that Witness under Requirement 7.4.
 
 ### Requirement 7: Division checks
 
@@ -135,7 +136,8 @@ Out of scope, scheduled in later specs: the HTTP API, Auto-Heal, the user interf
 
 1. WHEN B24 contains `=100/(B4-250)`, THE Compiler SHALL report "Violation found" for the B24 definedness check with witness B4 = 250.
 2. WHEN B24 contains `=IF(B4=250,0,100/(B4-250))`, THE Compiler SHALL report "Verified for the stated inputs" for the B24 definedness check.
-3. IF a policy's target or threshold cell can be undefined at any Domain point, THEN THE Compiler SHALL report "Violation found" for that policy with a witness showing the error.
+3. IF a policy's target cell or threshold cell is undefined at any Domain point, THEN THE Compiler SHALL count that point as a violation of the policy and SHALL NOT report "Verified for the stated inputs" for that policy, and the Witness SHALL be the smallest violating deal under Requirement 6 across undefined-target points, undefined-threshold points, and failed-comparison points together.
+4. WHEN a policy check returns a Witness, THE Compiler SHALL classify the Witness as target_undefined and name the undefined cell (the target before the threshold) IF the target or threshold is undefined at that Witness, and SHALL otherwise classify the Witness as policy_false.
 
 ### Requirement 8: Repair verification and price preservation
 

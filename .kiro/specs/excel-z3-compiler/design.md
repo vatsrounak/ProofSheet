@@ -352,7 +352,8 @@ Verdict = Literal["Violation found", "Verified for the stated inputs", "Unable t
 class Witness:
     inputs: dict[str, int | bool]         # {"B4": 101, "B5": True, "B6": True}
     cells: dict[str, Fraction | bool | None]   # exact values on the witness, None means error
-    violation_kind: Literal["policy_false", "target_undefined"]
+    violation_kind: Literal["policy_false", "target_undefined"]   # target_undefined when the target or threshold is undefined at this witness, else policy_false; computed from this witness's own cell definedness
+    undefined_cell: str | None            # target or threshold cell undefined at the witness (target first); None for policy_false
     minimal: bool                         # True only when the below-witness query was proven unsat (or the witness is at the domain minimum)
     minimality_reason: str | None         # set when minimal is False: the query name and the solver's reason_unknown(), read before that query's scope was popped
     smtlib_witness: str                   # Witness_Query, rendered from the saved input values and the compiled assertions (cell definitions, domain, violation, one equality per input). Built as text, not captured from a successful check. Replays as sat
@@ -371,7 +372,9 @@ class CheckResult:
     verdict: Verdict
     workbook_sha256: str
     workbook_name: str
+    rule_text: str                        # e.g. "B20 <= B10" or "B24 is defined"
     domain_text: str                      # "B4 in [1, 5000]; B5 in {FALSE, TRUE}; B6 in {FALSE, TRUE}"
+    timeout_ms: int                       # per-query timeout, recorded separately from SMT-LIB
     witness: Witness | None
     reason: str | None                    # required when verdict is Unable to verify
     affected_cell: str | None
@@ -533,9 +536,17 @@ BEGIN
   // undefined cell is unconstrained in the model and must neither create nor hide a violation.
   violation ← NOT(definedTarget) OR NOT(definedThreshold)
               OR (definedTarget AND definedThreshold AND NOT comparison(target, threshold))
-  // Reporting: a model with an undefined target or threshold gives Violation found with
-  // violation_kind = target_undefined and the undefined cell shown (Requirement 7.3).
-  // A model with both cells defined and the comparison false gives violation_kind = policy_false.
+  // One rule (Requirements 6.14, 7.3, 7.4): the formula above already contains all three
+  // violation cases (undefined target, undefined threshold, failed comparison), so
+  // minimization selects the smallest deal across them with no preference for error points.
+  // Classification is applied afterwards to the returned witness (the minimal one, or the saved
+  // first-sat fallback): if the target or threshold is undefined there, violation_kind =
+  // target_undefined and undefined_cell names it (target first); otherwise policy_false.
+  // Example: the margin first falls below the floor at 101 seats and the threshold becomes
+  // undefined at 250 seats. The primary witness is the 101-seat margin failure (policy_false).
+  // The 250-seat point is not reported as the primary witness. If a later query returns unknown,
+  // the saved first-sat witness is returned with minimal = false and classified by the same
+  // rule; that is the 250-seat point if it was the first model.
   // The domain-satisfiability check above ran on the domain and compiled assertions only,
   // so Verified is reachable only after that check returned sat.
   RETURN findMinimalWitness(S, compiled, ruleset, violation)
@@ -554,7 +565,8 @@ END
 - An absent mapped input or absent target is never compiled as 0. An absent ordinary dependency compiles as 0 and does not block.
 - A text or Excel-error literal anywhere in the cone blocks, even when never used in arithmetic or in an untaken IF branch.
 - Verified is returned only when the domain is satisfiable and `violation` is unsat for the whole domain.
-- Target definedness is part of `violation`, so a target that can be undefined is never Verified.
+- Target and threshold definedness are part of `violation`, so a policy whose target or threshold can be undefined is never Verified.
+- The primary witness is the smallest violating deal across undefined-target, undefined-threshold, and failed-comparison points together.
 
 ### Minimal witness search
 
@@ -585,6 +597,7 @@ BEGIN
   // Build the Witness_Query from the saved values. No solver check is needed:
   // the saved inputs already satisfied cell definitions, domain, and violation in the first query.
   savedQuery ← renderPinnedQuery(compiled.assertions, domainConstraints, violation, saved.inputs)
+  // violation_kind and undefined_cell come from saved.cells (definedness of target, then threshold).
   original ← Witness(saved.inputs, saved.cells, minimal ← false, smtlib_witness ← savedQuery, smtlib_below ← null)
 
   // From here on, every query run after the first sat is guarded. When one returns unknown,
@@ -654,6 +667,9 @@ BEGIN
       RETURN unprovenResult(original, reason ← "below-witness query returned " + status)
     END IF
   END IF
+  // violation_kind and undefined_cell are computed from finalCells, not from the first model.
+  // The search never prefers an error point over a smaller comparison failure: it minimizes
+  // over the whole violation formula.
   RETURN violationResult(witness ← Witness(finalInputs, finalCells, smtlib_witness ← finalQuery), minimal ← true, smtlib_below ← below)
 END
 
@@ -791,9 +807,9 @@ For any supported formula cone and any input assignment in D, the value and defi
 
 ### Property 2: Witness validity
 
-For any `Violation found` result, evaluating the target with the oracle at the witness inputs breaks the policy (or is an Excel error).
+At a policy witness, the oracle finds an undefined target, an undefined threshold, or a failed comparison between defined values. At a definedness-check witness, the oracle finds an Excel error in the target.
 
-**Validates: Requirements 6.1, 6.6**
+**Validates: Requirements 6.1, 6.6, 6.14, 7.3, 7.4**
 
 ### Property 3: Witness minimality
 
@@ -876,6 +892,7 @@ For any run, the SHA-256 of the input workbook file before and after is identica
 | LibreOffice missing | `soffice` not found | Replay reports unavailable, verdicts still emitted | Set `PROOFSHEET_SOFFICE` |
 | LibreOffice mismatch outside the policy cone | Calc value differs from the compiler's evaluation of a report cell the policy does not depend on | Cell reported as mismatch with both values. Verdict unchanged. | Investigate with the SMT-LIB query |
 | LibreOffice mismatch inside the policy cone | Calc value differs on a cell the verdict depends on | Compiler fault: verdict becomes Unable to verify, reason names the cell and both values, original verdict and witness retained in `result.json`. The CLI exit code is computed from the final verdict (2 unless another check is Violation found, which gives 1) | Fix the compiler, re-run |
+| Policy target or threshold undefined at some Domain point | The target or threshold cell is an Excel error at one or more Domain points | Violation found, never Verified. The witness is the smallest violating deal across undefined and failed-comparison points. It is classified target_undefined with `undefined_cell` (target first) only when the target or threshold is undefined at that witness, else policy_false (Requirements 7.3, 7.4, 6.14) | User fixes the formula |
 | Report cell unavailable | A report cell's own cone is unsupported or circular, or Calc has no value | Cell listed as unavailable with its reason. Other cells still compared. | None for the verdict |
 | Solver unknown during minimization | A query after the first sat returns unknown | Violation found with the original saved witness, `minimal = false`, and `minimality_reason` holding `reason_unknown()` read before that query's scope was popped | Re-run the exported queries with a longer timeout |
 | Solver unknown during final witness handling | The pinned re-solve or the below-witness query returns unknown | Same as above. The saved witness and its Witness_Query (rendered from saved values, replays sat) are returned, `smtlib_below = None` | Re-run the exported Witness_Query with a longer timeout |

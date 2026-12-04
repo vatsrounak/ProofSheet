@@ -87,7 +87,7 @@ Three themes from the revised design run through the plan:
     - Load and validate the ruleset: one minimized input, int bounds, input cells are literals of the declared kind, well-formed cell addresses
     - Reject missing (blank) mapped inputs, formula-valued inputs, and literals of the wrong declared type (B4 not a whole number, B5 or B6 not Boolean) before policy verification, each yielding Unable to verify with the affected cell and a reason
     - _Requirements: 10.6, 5.4_
-  - [ ] 5.2 Implement `backend/compiler/verify.py` verdict driver
+  - [x] 5.2 Implement `backend/compiler/verify.py` verdict driver
     - Implement `verify_policy` and `verify_defined` with domain satisfiability, three-second timeout, solver factory seam, and the three verdicts with reasons and affected cells
     - Include workbook SHA-256, rule, domain text, and for Verified results the proof query (the violation condition, unsat), captured before its scope is popped
     - Check the base Domain (domain constraints plus compiled assertions, before the violation condition is added) for satisfiability before any policy query. An unsat base yields Unable to verify with reason "empty domain", and Verified is only possible after a sat base check
