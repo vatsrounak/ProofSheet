@@ -185,7 +185,7 @@ Three themes from the revised design run through the plan:
     - With B22 unsupported, confirm the discount policy Verdict is unchanged, B22 is z3_unavailable with a reason, and the other cells are still compared
     - Inject a mismatch at B21: the margin policy becomes "Unable to verify" naming B21 and both values with the original Verdict retained in `result.json`, and the discount policy Verdict is unchanged
     - _Requirements: 9.3, 9.4, 9.8, 9.9, 9.10, 9.11, 11.14, 11.15_
-  - [ ] 6.9 Write Calc integration tests marked `integration`
+  - [x] 6.9 Write Calc integration tests marked `integration`
     - Replay the original witness (B19 = 5500, B20 = 4500, B21 = 1120), the 100 and 101 seat transition, and the 250-seat division case (error value)
     - Add a unary-plus case: a derived workbook with `=+B5` in a report cell, replayed with B5 = TRUE, where Calc returns Boolean TRUE and the compiler evaluation (a Bool operand kept as Bool) matches
     - Report as skipped when `soffice` is absent
@@ -193,7 +193,7 @@ Three themes from the revised design run through the plan:
   - [ ] 6.10 Write property test for replay agreement
     - **Property 7: Replay agreement**
     - **Validates: Requirements 9.3, 9.4, 9.6, 9.9**
-  - [ ] 6.11 Write property test for replay independence
+  - [x] 6.11 Write property test for replay independence
     - **Property 12: Replay independence**
     - **Validates: Requirements 3.5, 9.10**
 

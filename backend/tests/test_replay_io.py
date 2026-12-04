@@ -376,3 +376,123 @@ def test_calc_replay_date_formatted_b21(src: Path, tmp_path: Path):
     assert res.compared["B21"].outcome == "match", res.compared["B21"].reason
     assert res.mismatches == ()
     print("CALC REPLAY date-format B21@101: stored 1120 -> match")
+
+
+# ---- end-to-end Calc replay (Requirements 9.3, 9.4, 9.6, 11.6) -------------
+
+POLICY_CONE = frozenset({"B18", "B19", "B20", "B21"})
+
+
+def _require_soffice() -> str:
+    """Resolve Calc or skip the calling test with a clear reason."""
+    soffice = _real_soffice()
+    if soffice is None:
+        pytest.skip("LibreOffice Calc (soffice) not found; set PROOFSHEET_SOFFICE or add it to PATH")
+    return soffice
+
+
+def _replay(source: Path, tmp_path: Path, inputs: dict, soffice: str):
+    """write_witness_copy -> recalc_with_calc -> evaluate_at_witness -> compare_with_calc."""
+    from compiler.depgraph import parse_workbook
+    from compiler.replay import compare_with_calc, evaluate_at_witness
+    from compiler.ruleset import load_ruleset
+    from compiler.workbook import load_workbook_snapshot
+
+    tag = "_".join(f"{k}{int(v)}" for k, v in inputs.items())
+    w = write_witness_copy(source, "Pricing", inputs, tmp_path / f"w_{tag}.xlsx")
+    out = recalc_with_calc(w, tmp_path / "out", soffice=soffice)
+    snap = load_workbook_snapshot(source, "Pricing")
+    ruleset = load_ruleset(FIXTURE.parent / "pricing_ruleset.json")
+    evals = evaluate_at_witness(snap, parse_workbook(snap), inputs, ruleset=ruleset)
+    res = compare_with_calc(evals, out, "Pricing", POLICY_CONE, witness_path=w)
+    return res, evals, out
+
+
+def _stored(res, cell):
+    return res.compared[cell].calc_value
+
+
+def _assert_all_match(res):
+    bad = {c: (v.outcome, v.reason) for c, v in res.compared.items() if v.outcome != "match"}
+    assert not bad, bad
+    assert res.mismatches == () and res.cone_mismatches == () and res.unavailable == ()
+
+
+@pytest.mark.integration
+def test_calc_replay_original_witness_full_compare(src: Path, tmp_path: Path):
+    from fractions import Fraction
+
+    soffice = _require_soffice()
+    res, evals, _ = _replay(src, tmp_path, {"B4": 101, "B5": True, "B6": True}, soffice)
+    _assert_all_match(res)
+    assert [_stored(res, c) for c in ("B19", "B20", "B21")] == [5500, 4500, 1120]
+    assert _stored(res, "B18") == 4500
+    assert _stored(res, "B22") == 555500
+    b24 = _stored(res, "B24")
+    assert abs(b24 - Fraction(-100, 149)) <= abs(Fraction(-100, 149)) / 10**9
+    print("CALC REPLAY original@101/T/T: B19=5500 B20=4500 B21=1120 B18=4500 B22=555500 B24~-100/149, 6/6 match")
+
+
+@pytest.mark.integration
+def test_calc_replay_100_to_101_transition(src: Path, tmp_path: Path):
+    soffice = _require_soffice()
+    r100, _, _ = _replay(src, tmp_path, {"B4": 100, "B5": True, "B6": True}, soffice)
+    _assert_all_match(r100)
+    assert [_stored(r100, c) for c in ("B19", "B20", "B21")] == [7500, 2500, 3488]
+    assert _stored(r100, "B20") <= 4000 and _stored(r100, "B21") >= 2000  # both policies hold
+
+    r101, _, _ = _replay(src, tmp_path, {"B4": 101, "B5": True, "B6": True}, soffice)
+    _assert_all_match(r101)
+    assert [_stored(r101, c) for c in ("B19", "B20", "B21")] == [5500, 4500, 1120]
+    assert _stored(r101, "B20") > 4000 and _stored(r101, "B21") < 2000  # both policies violated
+    print("CALC REPLAY transition: 100/T/T B19=7500 B20=2500 B21=3488 (compliant) -> "
+          "101/T/T B19=5500 B20=4500 B21=1120 (violates), all cells match")
+
+
+@pytest.mark.integration
+def test_calc_replay_250_seat_division_error(src: Path, tmp_path: Path):
+    from compiler.workbook import ErrorValue
+
+    soffice = _require_soffice()
+    res, evals, out = _replay(src, tmp_path, {"B4": 250, "B5": False, "B6": False}, soffice)
+    assert _stored(res, "B24") == ErrorValue("#DIV/0!")
+    assert res.compared["B24"].calc_value == ErrorValue("#DIV/0!")
+    assert evals["B24"].status == "available" and evals["B24"].defined is False
+    assert evals["B24"].value is None
+    assert res.compared["B24"].outcome == "match", res.compared["B24"].reason
+    _assert_all_match(res)
+    print(f"CALC REPLAY division@250/F/F: B24 Calc error {_stored(res, 'B24').code}, "
+          "compiler undefined, match; other five cells match")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("flag", [True, False])
+def test_calc_replay_unary_plus_keeps_bool(src: Path, tmp_path: Path, flag: bool):
+    from compiler.replay import read_stored_values
+
+    soffice = _require_soffice()
+    wb = load_workbook(src)
+    wb["Pricing"]["B22"].value = "=+B5"
+    derived = tmp_path / "derived.xlsx"
+    wb.save(derived)
+    res, evals, out = _replay(derived, tmp_path, {"B4": 101, "B5": flag, "B6": True}, soffice)
+    stored = read_stored_values(out, "Pricing", ["B22"])["B22"]
+    assert type(stored) is bool and stored is flag
+    with zipfile.ZipFile(out) as z:
+        assert re.search(rb'<c r="B22"[^>]*t="b"', z.read("xl/worksheets/sheet1.xml"))
+    assert evals["B22"].status == "available" and evals["B22"].defined is True
+    assert type(evals["B22"].value) is bool and evals["B22"].value is flag
+    assert res.compared["B22"].outcome == "match", res.compared["B22"].reason
+    print(f"CALC REPLAY unary-plus =+B5 @B5={flag}: Calc Boolean {str(flag).upper()}, "
+          "compiler Bool, match")
+
+
+# ---- absent Calc is reported as skipped -------------------------------------
+
+def test_absent_calc_skips_integration(monkeypatch, tmp_path: Path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.delenv("PROOFSHEET_SOFFICE", raising=False)
+    monkeypatch.setenv("PATH", str(empty))
+    with pytest.raises(pytest.skip.Exception, match="soffice"):
+        _require_soffice()

@@ -7,6 +7,10 @@
     "5.11 Write property test for exported query fidelity": {
       "status": "passed",
       "lastRunTimestamp": 1796388402898
+    },
+    "6.11 Write property test for replay independence": {
+      "status": "passed",
+      "lastRunTimestamp": 1796408555429
     }
   },
   "executionHistory": {
@@ -695,6 +699,50 @@
         "executionId": "069594e3-a87f-494d-9a06-12e2f0921b78",
         "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
         "timestamp": 1796406359702
+      }
+    ],
+    "6.9 Write Calc integration tests marked `integration`": [
+      {
+        "executionId": "8942f23d-7d0f-4016-8979-ddcd76276e8d",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796408177263
+      },
+      {
+        "executionId": "8942f23d-7d0f-4016-8979-ddcd76276e8d",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796408701491
+      },
+      {
+        "executionId": "cb27c24a-f0a4-4770-804b-d41df907ed08",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796408916549
+      },
+      {
+        "executionId": "cb27c24a-f0a4-4770-804b-d41df907ed08",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796409165348
+      }
+    ],
+    "6.11 Write property test for replay independence": [
+      {
+        "executionId": "8942f23d-7d0f-4016-8979-ddcd76276e8d",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796408177324
+      },
+      {
+        "executionId": "8942f23d-7d0f-4016-8979-ddcd76276e8d",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796408701791
+      },
+      {
+        "executionId": "cb27c24a-f0a4-4770-804b-d41df907ed08",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796408916481
+      },
+      {
+        "executionId": "cb27c24a-f0a4-4770-804b-d41df907ed08",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796409165828
       }
     ]
   }
