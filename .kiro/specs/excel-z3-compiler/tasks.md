@@ -149,7 +149,7 @@ Three themes from the revised design run through the plan:
     - **Validates: Requirements 4.7, 6.7, 6.8, 6.9, 6.10, 6.11, 6.12, 6.13**
 
 - [ ] 6. Workbook replay and CLI
-  - [ ] 6.1 Implement `backend/compiler/display.py`
+  - [x] 6.1 Implement `backend/compiler/display.py`
     - Cents to dollars and basis points to percent, half-up to one decimal, display only
     - _Requirements: 10.4_
   - [ ] 6.2 Implement workbook copy and recalculation in `backend/compiler/replay.py`
