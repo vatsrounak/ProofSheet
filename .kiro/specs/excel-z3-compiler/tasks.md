@@ -162,7 +162,7 @@ Three themes from the revised design run through the plan:
     - Mark a cell `unavailable` with a non-empty reason when its own cone is unsupported or circular, and continue with the other cells
     - Run independently of the checked policy's cone and of the verdict
     - _Requirements: 9.7, 9.8_
-  - [ ] 6.4 Implement `compare_with_calc` in `replay.py`
+  - [x] 6.4 Implement `compare_with_calc` in `replay.py`
     - Compare each available evaluation with the recalculated value and record exactly one outcome per Report_Cell: match, mismatch, z3_unavailable, or calc_unavailable
     - Match an integer Z3 value exactly, a non-integer within relative tolerance 1e-9, and a Z3 undefined value against a Calc error
     - Report every mismatch or unavailable cell individually with its reason, and both values for a mismatch

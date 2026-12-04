@@ -10,8 +10,11 @@ import hashlib
 import os
 import re
 import shutil
+import posixpath
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Mapping
 from fractions import Fraction
 from pathlib import Path
@@ -27,7 +30,7 @@ from .depgraph import ConeReport, build_graph, cone_of
 from .formula_parser import Node
 from .ruleset import Ruleset
 from .verify import Witness
-from .workbook import LoadedWorkbook
+from .workbook import ErrorValue, LoadedWorkbook, load_workbook_snapshot
 from .z3_compile import CompileError, compile_cone, evaluate_at
 
 SOFFICE_ENV = "PROOFSHEET_SOFFICE"
@@ -367,4 +370,242 @@ def evaluate_at_witness(
     return out
 
 
-# TODO(task 6.4): compare_with_calc, CellComparison, ReplayResult
+_REL_TOLERANCE = Fraction(1, 10**9)
+_DEFAULT_CALC_REASON = "LibreOffice replay unavailable"
+
+
+@dataclass(frozen=True)
+class CellComparison:
+    """Comparison of one report cell: compiler evaluation against the stored Calc result.
+
+    ``evaluation`` is None only when the cell was not in ``evals``. ``calc_value`` is None
+    when Calc has no stored value or Calc was unavailable. ``reason`` is set for every
+    outcome except "match".
+    """
+
+    cell: str
+    evaluation: CellEvaluation | None
+    calc_value: Fraction | bool | str | ErrorValue | None
+    outcome: Literal["match", "mismatch", "z3_unavailable", "calc_unavailable"]
+    in_policy_cone: bool
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class ReplayResult:
+    """Replay outcome: one comparison per report cell, in REPORT_CELLS order."""
+
+    witness_path: Path
+    recalculated_path: Path | None
+    calc_unavailable_reason: str | None
+    compared: dict[str, CellComparison]
+    unavailable: tuple[str, ...]
+    mismatches: tuple[str, ...]
+    cone_mismatches: tuple[str, ...]
+
+
+def _show(v: object) -> str:
+    if isinstance(v, ErrorValue):
+        return v.code
+    if isinstance(v, bool):
+        return "TRUE" if v else "FALSE"
+    if isinstance(v, Fraction):
+        return str(v.numerator) if v.denominator == 1 else f"{v.numerator}/{v.denominator}"
+    return repr(v)
+
+
+def _compare_values(z: Fraction | bool | None, defined: bool | None, c: object) -> str | None:
+    """Return None on match, else the mismatch reason. ``c`` is a non-None Calc value."""
+    if defined is False:
+        if isinstance(c, ErrorValue):
+            return None
+        return f"Z3 undefined (Excel error) vs Calc {_show(c)}"
+    if isinstance(c, ErrorValue):
+        return f"Z3 {_show(z)} vs Calc error {c.code}"
+    if isinstance(z, bool):
+        if isinstance(c, bool) and c == z:
+            return None
+        return f"Z3 {_show(z)} vs Calc {_show(c)}"
+    if isinstance(z, Fraction):
+        if isinstance(c, Fraction) and not isinstance(c, bool):
+            if z.denominator == 1:
+                ok = c == z
+            else:
+                ok = abs(z - c) <= _REL_TOLERANCE * abs(z)
+            if ok:
+                return None
+        return f"Z3 {_show(z)} vs Calc {_show(c)}"
+    return f"Z3 {_show(z)} vs Calc {_show(c)}"
+
+
+_NS_MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_NS_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+_NS_DOCREL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+
+
+def _si_text(si: ET.Element) -> str:
+    """Text of a shared-string item: plain <t> or rich-text runs <r><t>, not phonetic <rPh>."""
+    parts = [t.text or "" for t in si.findall(f"{_NS_MAIN}t")]
+    for r in si.findall(f"{_NS_MAIN}r"):
+        parts.extend(t.text or "" for t in r.findall(f"{_NS_MAIN}t"))
+    return "".join(parts)
+
+
+def _sheet_part(z: zipfile.ZipFile, sheet: str) -> str:
+    """Zip member name of the worksheet called ``sheet``."""
+    wbx = ET.fromstring(z.read("xl/workbook.xml"))
+    rid = None
+    for s in wbx.iter(f"{_NS_MAIN}sheet"):
+        if s.get("name") == sheet:
+            rid = s.get(f"{_NS_DOCREL}id")
+            break
+    if rid is None:
+        raise ValueError(f"sheet {sheet!r} not found")
+    rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+    for rel in rels.iter(f"{_NS_REL}Relationship"):
+        if rel.get("Id") == rid:
+            target = rel.get("Target") or ""
+            if target.startswith("/"):
+                return target.lstrip("/")
+            return posixpath.normpath(posixpath.join("xl", target))
+    raise ValueError(f"no relationship {rid} for sheet {sheet!r}")
+
+
+def _read_stored_values(
+    path: Path, sheet: str, cells: Sequence[str]
+) -> dict[str, Fraction | bool | str | ErrorValue | None]:
+    """Read the stored result of ``cells`` straight from the worksheet XML.
+
+    Display formats and styles are never consulted, so a date or text number format on a
+    numeric cell does not change the value. Mapping: no/``n`` type -> exact Fraction of the
+    <v> text; ``b`` -> bool; ``e`` -> ErrorValue; ``s`` -> shared string; ``str`` -> text;
+    ``inlineStr`` -> its <is> text. A cell with no <v> (or an empty one), or an absent cell,
+    maps to None. Raises on an unreadable zip or XML, or a missing sheet.
+    """
+    wanted = set(cells)
+    out: dict[str, Fraction | bool | str | ErrorValue | None] = {c: None for c in wanted}
+    with zipfile.ZipFile(path) as z:
+        part = _sheet_part(z, sheet)
+        root = ET.fromstring(z.read(part))
+        shared: list[str] | None = None
+        for c in root.iter(f"{_NS_MAIN}c"):
+            ref = c.get("r")
+            if ref not in wanted:
+                continue
+            t = c.get("t")
+            if t == "inlineStr":
+                is_ = c.find(f"{_NS_MAIN}is")
+                out[ref] = _si_text(is_) if is_ is not None else None
+                continue
+            v = c.find(f"{_NS_MAIN}v")
+            text = None if v is None else (v.text or "")
+            if text is None or text == "":
+                continue
+            if t in (None, "n"):
+                out[ref] = Fraction(text.strip())
+            elif t == "b":
+                out[ref] = text.strip() == "1"
+            elif t == "e":
+                out[ref] = ErrorValue(text.strip())
+            elif t == "str":
+                out[ref] = text
+            elif t == "s":
+                if shared is None:
+                    try:
+                        sst = ET.fromstring(z.read("xl/sharedStrings.xml"))
+                        shared = [_si_text(si) for si in sst.findall(f"{_NS_MAIN}si")]
+                    except KeyError:
+                        shared = []
+                out[ref] = shared[int(text)]
+            else:
+                raise ValueError(f"cell {ref} has unsupported type {t!r}")
+    return out
+
+
+def compare_with_calc(
+    evals: Mapping[str, CellEvaluation],
+    recalculated: Path | None,
+    sheet: str,
+    policy_cone: frozenset[str],
+    *,
+    witness_path: Path,
+    calc_unavailable_reason: str | None = None,
+) -> ReplayResult:
+    """Compare compiler evaluations with the results stored in the Calc-recalculated workbook.
+
+    Nothing is recalculated here. Stored values are read directly from the worksheet cell XML
+    (``<v>`` text by cell type), so display formats and styles are ignored: a numeric result
+    under a date or text number format is still that number. Formula and literal cells are
+    treated alike, since both store their value in ``<v>``.
+
+    Exactly one comparison is produced for each cell in ``REPORT_CELLS``, in that order;
+    keys of ``evals`` outside the report cells are ignored. Per cell:
+
+    1. Calc unavailable (``recalculated`` is None): every cell is ``calc_unavailable`` with the
+       Calc reason (Requirement 9.5), even if its evaluation is missing or unavailable; the
+       evaluation (or None) is kept on the comparison. Otherwise a missing or unavailable
+       evaluation is ``z3_unavailable``;
+    2. no stored Calc value: ``calc_unavailable`` (a missing value is not an error value);
+    3. Z3 undefined: match only if Calc holds an Excel error;
+    4. Z3 defined: a Calc error is a mismatch. Booleans match only a Calc bool of equal value
+       and numbers match only a Calc number (no coercion). Integer Z3 values need exact
+       equality. Non-integer values match when ``|z - c| <= 1e-9 * |z|``, computed exactly
+       with Fractions and relative to the Z3 value (so z == 0 needs exact equality).
+
+    ``recalculated=None`` means Calc is unavailable (reason: ``calc_unavailable_reason`` or a
+    default). A given path that cannot be read as the sheet is treated the same way for cells
+    with an available evaluation, with the reason "recalculated workbook unreadable: ...", and
+    ``recalculated_path`` keeps the path; there the Z3 side is still reported first.
+    """
+    stored_values: dict[str, Fraction | bool | str | ErrorValue | None] | None = None
+    unavailable_reason: str | None = None
+    if recalculated is None:
+        unavailable_reason = calc_unavailable_reason or _DEFAULT_CALC_REASON
+    else:
+        try:
+            stored_values = _read_stored_values(Path(recalculated), sheet, REPORT_CELLS)
+        except Exception as exc:  # missing file, bad xlsx, missing sheet
+            unavailable_reason = f"recalculated workbook unreadable: {exc}"
+
+    compared: dict[str, CellComparison] = {}
+    for cell in REPORT_CELLS:
+        in_cone = cell in policy_cone
+        ev = evals.get(cell)
+        if recalculated is None:
+            compared[cell] = CellComparison(cell, ev, None, "calc_unavailable", in_cone, unavailable_reason)
+            continue
+        if ev is None:
+            compared[cell] = CellComparison(cell, None, None, "z3_unavailable", in_cone, "not evaluated")
+            continue
+        if ev.status == "unavailable":
+            compared[cell] = CellComparison(
+                cell, ev, None, "z3_unavailable", in_cone, ev.reason or "evaluation unavailable"
+            )
+            continue
+        if stored_values is None:
+            compared[cell] = CellComparison(cell, ev, None, "calc_unavailable", in_cone, unavailable_reason)
+            continue
+        stored = stored_values.get(cell)
+        if stored is None:
+            compared[cell] = CellComparison(
+                cell, ev, None, "calc_unavailable", in_cone, f"no stored Calc result for {cell}"
+            )
+            continue
+        why = _compare_values(ev.value, ev.defined, stored)
+        compared[cell] = CellComparison(
+            cell, ev, stored, "match" if why is None else "mismatch", in_cone, why
+        )
+
+    return ReplayResult(
+        witness_path=Path(witness_path),
+        recalculated_path=None if recalculated is None else Path(recalculated),
+        calc_unavailable_reason=unavailable_reason,
+        compared=compared,
+        unavailable=tuple(
+            c for c, v in compared.items() if v.outcome in ("z3_unavailable", "calc_unavailable")
+        ),
+        mismatches=tuple(c for c, v in compared.items() if v.outcome == "mismatch"),
+        cone_mismatches=tuple(
+            c for c, v in compared.items() if v.outcome == "mismatch" and v.in_policy_cone
+        ),
+    )

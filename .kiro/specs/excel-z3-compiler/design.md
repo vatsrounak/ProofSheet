@@ -416,31 +416,47 @@ class CellEvaluation:
 @dataclass(frozen=True)
 class CellComparison:
     cell: str
-    evaluation: CellEvaluation
-    calc_value: Fraction | float | bool | ErrorValue | None
+    evaluation: CellEvaluation | None     # None only when the cell was not evaluated
+    calc_value: Fraction | bool | str | ErrorValue | None   # None = no stored value or Calc unavailable
     outcome: Literal["match", "mismatch", "z3_unavailable", "calc_unavailable"]
-    in_policy_cone: bool                  # cell is in the dependency cone of the checked policy or check
-    reason: str | None                    # set for z3_unavailable and calc_unavailable
+    in_policy_cone: bool                  # cell is in the caller's policy_cone
+    reason: str | None                    # non-empty for mismatch, z3_unavailable, calc_unavailable; None for match
 
 @dataclass(frozen=True)
 class ReplayResult:
     witness_path: Path                    # workbook copy with witness inputs
-    recalculated_path: Path | None        # LibreOffice output
-    compared: dict[str, CellComparison]   # one entry per report cell
-    unavailable: tuple[str, ...]          # cells with z3_unavailable or calc_unavailable, each with its reason
-    mismatches: tuple[str, ...]           # cells with outcome mismatch
-    cone_mismatches: tuple[str, ...]      # mismatches with in_policy_cone = True: compiler fault
+    recalculated_path: Path | None        # LibreOffice output; None when Calc was unavailable
+    calc_unavailable_reason: str | None   # why Calc results could not be read; None when they were read
+    compared: dict[str, CellComparison]   # exactly one entry per REPORT_CELLS cell, in that order
+    unavailable: tuple[str, ...]          # cells with z3_unavailable or calc_unavailable, in REPORT_CELLS order
+    mismatches: tuple[str, ...]           # cells with outcome mismatch, in REPORT_CELLS order
+    cone_mismatches: tuple[str, ...]      # mismatches with in_policy_cone = True, in REPORT_CELLS order: compiler fault
 
 def evaluate_at_witness(wb: LoadedWorkbook, asts: Mapping[str, Node], inputs: Mapping[str, int | bool],
                         cells: Sequence[str] = REPORT_CELLS, *, ruleset: Ruleset) -> dict[str, CellEvaluation]: ...
 def write_witness_copy(src: Path, sheet: str, witness_or_inputs: Witness | Mapping[str, int | bool],
                        dest: Path, *, overwrite: bool = False) -> Path: ...
 def recalc_with_calc(path: Path, out_dir: Path, soffice: str | None = None, timeout: float = 120) -> Path: ...
-def compare_with_calc(evals: Mapping[str, CellEvaluation], recalculated: Path, sheet: str,
-                      policy_cone: frozenset[str]) -> ReplayResult: ...
+def compare_with_calc(evals: Mapping[str, CellEvaluation], recalculated: Path | None, sheet: str,
+                      policy_cone: frozenset[str], *, witness_path: Path,
+                      calc_unavailable_reason: str | None = None) -> ReplayResult: ...
 ```
 
 `write_witness_copy` preserves the source workbook and formula text. `recalc_with_calc` uses a fresh profile and a staging directory inside the output folder. It checks that the generated workbook opens and retains the input's sheet list before replacing the previous `*_recalc.xlsx` atomically. Failed conversion leaves earlier output intact. Calc-value availability is checked per report cell during comparison.
+
+`compare_with_calc` produces exactly one `CellComparison` per `REPORT_CELLS` cell, in that order. Keys of `evals` that are not report cells are ignored. When Calc is unavailable, the caller passes `recalculated=None` and optionally a `calc_unavailable_reason` (default `"LibreOffice replay unavailable"`). All six report cells then get `calc_unavailable` with that reason (requirement 9.5), including cells whose Z3 evaluation is unavailable or missing. Each comparison keeps its `CellEvaluation` (or `None` when the cell was not evaluated). There are no matches, mismatches, or cone mismatches in this case. When the recalculated workbook is readable, a cell whose evaluation is unavailable or missing is still `z3_unavailable`, and the other cells are compared. An unreadable recalculated file (corrupt zip, bad XML, or missing sheet) is reported as `calc_unavailable` with the reason `"recalculated workbook unreadable: ..."` for every cell whose evaluation is available, while a cell whose evaluation is unavailable or missing stays `z3_unavailable`. `recalculated_path` keeps the given path. Nothing is recalculated during comparison.
+
+Stored Calc results are read from the recalculated workbook's cell XML: the `<v>` value and the cell's `t` type attribute. Cell number formats do not affect the reading, so a number formatted as a date (for example `yyyy-mm-dd`) is still compared as its stored number. Numbers parse to exact `Fraction` values from their decimal text. `t="b"` is a Boolean, `t="e"` is a Calc error, and shared, inline, and formula strings keep their existing handling. A missing `<v>` is a missing value and is `calc_unavailable`; it is distinct from a Calc error. The comparison rules are:
+
+- Z3 undefined matches a Calc error and mismatches any other Calc value.
+- A defined Z3 value against a Calc error is a mismatch.
+- Booleans compare only with Booleans, and numbers only with numbers, with no numeric coercion either way.
+- An integer Z3 value requires exact equality.
+- A non-integer Z3 value matches when `|z - c| <= 1e-9 · |z|`, computed in exact Fraction arithmetic.
+- Display formats are ignored.
+- Every mismatch reason includes both values.
+
+`in_policy_cone` is membership of the cell in the caller's `policy_cone`. `cone_mismatches` are the mismatches inside it. `unavailable`, `mismatches`, and `cone_mismatches` follow `REPORT_CELLS` order.
 
 `evaluate_at_witness` takes `ruleset` as a required keyword-only argument. It validates `inputs` once against `ruleset.inputs` (exact keys, exact Python types, declared bounds), and a bad mapping raises `ValueError` naming the cell. It builds the dependency graph once and evaluates each requested cell from its own cone, compiled with namespace `"replay"`, pinning the inputs to the witness values and reading the exact value and definedness from the model. A blocked cone (unsupported or circular), a `CompileError`, or a solver failure makes only that cell `unavailable` with a reason, and evaluation continues with the remaining cells. Results follow the requested order, and a duplicate cell is evaluated once. Cached workbook values are never read. None of this affects other report cells or the verdict. Evaluation is independent of the checked policy's cone: B22 and B24 are evaluated even for the discount policy, whose cone excludes them.
 
@@ -488,7 +504,7 @@ Representation rules that make Z3 and LibreOffice agree:
 3. **Z3 side.** Every number is an exact rational. `10000*(10000-4500)/10000` is exactly 5500, `1116*10000/6000` is exactly 1860, and `1221*10000/6105` is exactly 2000. Witness values are stored as `Fraction`.
 4. **Calc side.** Calc uses IEEE doubles. In the fixture the quote is an integer number of cents for every domain point, because the price floor `4884*10000/8000` is exactly 6105 and the other quote values are `10000 − d` for integer `d`. Calc's division is correctly rounded, so any quotient that is an integer (B20 = 4500, B21 = 2000) is computed exactly.
 5. **Boundary comparisons.** For non-integer quotients such as B21 at a quote of 6500 (2486.1538… bp), Z3 and Calc can disagree only if the true value lies within double rounding error (about 1e-12) of the threshold without equaling it. For integer cent quotes `p` and an integer threshold `T`, a non-equal margin differs from `T` by at least `1/p`, which is at least 1e-4. Agreement follows. This guarantee holds only while quotes are whole cents. If a workbook edit makes quotes fractional, the compiler adds a warning "quotes may be fractional cents; Calc replay is approximate".
-6. **Replay comparison.** A Z3 value that is an integer must equal the Calc value exactly. Other values match within a relative tolerance of 1e-9. A Calc error (`#DIV/0!`) matches a Z3 undefined value.
+6. **Replay comparison.** Calc values are read from the stored cell XML, so display formats are ignored. A Z3 value that is an integer must equal the Calc value exactly. Other values match when `|z − c| ≤ 1e-9·|z|`, computed in exact `Fraction` arithmetic, where `z` is the Z3 value. The tolerance is relative to the Z3 value, so a zero Z3 value requires exact equality. Booleans never coerce to or from numbers. A Z3 undefined value matches a Calc error (`#DIV/0!`). A defined Z3 value against a Calc error is a mismatch.
 7. **Display only.** Percentages are `bp / 100`, rounded half-up to one decimal place with `Decimal`, so 1120 bp shows 11.2%, 1860 bp shows 18.6%, 2000 bp shows 20.0%, 4500 bp shows 45.0%. Cents are shown as dollars with two decimals (6105 → $61.05). Rounded values are never fed back into any check or comparison.
 
 ## Algorithmic Pseudocode

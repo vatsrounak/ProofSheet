@@ -603,6 +603,40 @@
         "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
         "timestamp": 1796401102472
       }
+    ],
+    "6.4 Implement `compare_with_calc` in `replay.py`": [
+      {
+        "executionId": "065807b6-f26c-4a76-9512-77949be34a1f",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796403623765
+      },
+      {
+        "executionId": "065807b6-f26c-4a76-9512-77949be34a1f",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796403902525
+      },
+      {
+        "executionId": "beaf0aa5-bd95-474f-b1a8-39ac094a87d0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796404216433
+      },
+      {
+        "executionId": "beaf0aa5-bd95-474f-b1a8-39ac094a87d0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796404456596
+      }
+    ],
+    "6.8 Write tests for `compare_with_calc` outcomes and fault handling in `backend/tests/test_replay_compare.py`": [
+      {
+        "executionId": "065807b6-f26c-4a76-9512-77949be34a1f",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796403623816
+      },
+      {
+        "executionId": "beaf0aa5-bd95-474f-b1a8-39ac094a87d0",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796404216387
+      }
     ]
   }
 }

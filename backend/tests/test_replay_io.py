@@ -352,3 +352,27 @@ def test_calc_replay_notes_sheet(src: Path, tmp_path: Path):
     assert got == (5500, 4500, 1120)
     assert str(load_workbook(out)["Notes"]["A1"].value).startswith("=")
     assert v["Notes"]["A1"].value in ("", None)
+
+
+@pytest.mark.integration
+def test_calc_replay_date_formatted_b21(src: Path, tmp_path: Path):
+    soffice = _real_soffice()
+    if soffice is None:
+        pytest.skip("LibreOffice not found; set PROOFSHEET_SOFFICE")
+    from compiler.depgraph import parse_workbook
+    from compiler.replay import compare_with_calc, evaluate_at_witness
+    from compiler.ruleset import load_ruleset
+    from compiler.workbook import load_workbook_snapshot
+
+    wb = load_workbook(src)
+    wb["Pricing"]["B21"].number_format = "yyyy-mm-dd"
+    wb.save(src)
+    w = write_witness_copy(src, "Pricing", WITNESS, tmp_path / "w.xlsx")
+    out = recalc_with_calc(w, tmp_path / "out", soffice=soffice)
+    snap = load_workbook_snapshot(src, "Pricing")
+    ruleset = load_ruleset(FIXTURE.parent / "pricing_ruleset.json")
+    evals = evaluate_at_witness(snap, parse_workbook(snap), WITNESS, ruleset=ruleset)
+    res = compare_with_calc(evals, out, "Pricing", frozenset({"B21"}), witness_path=w)
+    assert res.compared["B21"].outcome == "match", res.compared["B21"].reason
+    assert res.mismatches == ()
+    print("CALC REPLAY date-format B21@101: stored 1120 -> match")
