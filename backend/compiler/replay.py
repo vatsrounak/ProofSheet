@@ -522,6 +522,13 @@ def _read_stored_values(
     return out
 
 
+def read_stored_values(
+    path: Path, sheet: str, cells: Sequence[str]
+) -> dict[str, Fraction | bool | str | ErrorValue | None]:
+    """Public name for the format-independent stored-value reader (see ``_read_stored_values``)."""
+    return _read_stored_values(path, sheet, cells)
+
+
 def compare_with_calc(
     evals: Mapping[str, CellEvaluation],
     recalculated: Path | None,

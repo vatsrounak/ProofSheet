@@ -469,14 +469,84 @@ Effect on the verdict:
 ### Component 8: display.py and cli.py
 
 ```python
-def format_cents(v: Fraction) -> str: ...         # Fraction(5500) -> "$55.00"
-def format_bp_as_percent(v: Fraction) -> str: ... # Fraction(1120) -> "11.2%"
+# display.py: display only. Never feed these strings back into a check, witness, or query.
+UNDEFINED_DISPLAY = "undefined"
+def cents_to_dollars(v: int | Fraction | None) -> str: ...  # 6105 -> "$61.05"; None -> "undefined"
+def bp_to_percent(v: int | Fraction | None) -> str: ...      # 1120 -> "11.2%"; None -> "undefined"
 
-# python -m backend.compiler verify  --workbook W --ruleset R --out-dir D [--replay]
-# python -m backend.compiler preserve --baseline W1 --candidate W2 --ruleset R
+# cli.py
+def main(argv: Sequence[str] | None = None) -> int: ...      # returns the exit code, never calls sys.exit
+
+# python -m backend.compiler verify   --workbook W --ruleset R --out-dir D [--replay] [--soffice PATH]
+# python -m backend.compiler preserve --baseline W1 --candidate W2 --ruleset R [--out-dir D] [--target-cell B19]
 ```
 
-Exit codes: 0 when every check is Verified, 1 when any check is Violation found, 2 when any check is Unable to verify and none is a violation, 64 for usage errors. The command prints a human summary and writes `result.json` to the output directory. When a violation is found, `--out-dir` also receives `<check_id>_witness.xlsx`. With `--replay`, it also receives `<check_id>_recalc.xlsx` and the comparison is printed.
+`display.py` accepts `int` or `Fraction` (never `float`, `bool`, `Decimal`, or `str`, which raise `TypeError`) and rounds half away from zero with integer arithmetic. Cents print with two decimals and basis points print as a percent with one decimal. A negative value prints with a leading minus, and a negative value that rounds to zero prints without a sign.
+
+`REPORT_UNITS` in `cli.py` maps the report cells to a display unit (B19 and B22 in cents, B18, B20 and B21 in basis points, B24 exact). The mapping is specific to the enterprise pricing milestone, is used only to build `display` strings and the summary, and never feeds a check.
+
+`--soffice PATH` overrides the `PROOFSHEET_SOFFICE` environment variable for locating LibreOffice Calc.
+
+#### Exit codes
+
+The exit code comes from the final verdicts, after any replay replacement:
+
+| Code | Condition |
+| --- | --- |
+| 1 | Any final verdict is Violation found |
+| 2 | No violation, and any final verdict is Unable to verify |
+| 0 | Every final verdict is Verified for the stated inputs |
+| 64 | Usage or file error, including unreadable inputs, invalid output paths, output aliases or filename collisions (see Output preflight), write failures, and a source workbook changing during the run |
+
+On 64, the command prints one `error: ...` line to stderr. Preflight failures produce no artifacts. A later write failure can leave artifacts already written. On 0, 1 or 2 it prints a human summary (warnings, then each check's verdict, witness or reason, replay line, and original pre-replay verdict) followed by `exit code N`. `--help` exits 0.
+
+#### Artifacts
+
+- `verify` writes `D/result.json`, and `D/<name>_witness.xlsx` for each check whose verdict from the solver is Violation found, where `<name>` is the safe filename component of the check ID (see Witness filenames). A witness workbook is written even when `--replay` is off.
+- `verify --replay` also writes `D/<name>_witness_recalc.xlsx`, the Calc recalculation of that witness workbook.
+- `preserve` without `--out-dir` writes nothing and prints the summary only. With `--out-dir`, it writes `result.json`, and on a violation `preserve_<target>_witness.xlsx` (for example `preserve_B19_witness.xlsx`), built from the candidate workbook. `preserve` never replays.
+- Existing regular witness files in `D` are overwritten. A directory or other non-regular file at a planned artifact path is an error (see Output preflight).
+- Every artifact lives directly inside `D`. `result.json` keeps the original check IDs, and its witness and recalc references use the same safe filenames as the files on disk.
+- `result.json` is written to an owner-only temporary file in `D`, then moved into place atomically. A failed replacement leaves the previous report intact and cleans up the temporary file.
+
+#### Output preflight
+
+Before writing anything, the CLI plans every output path: `result.json`, each witness copy, and, when `--replay` is given, each recalc path. It then validates the plan. Any failure exits 64 with one `error: ...` line, and nothing is written (no `result.json`, no witness file, no recalc file).
+
+1. **Input collision.** Each planned output path is compared with every input path: the workbook (or baseline and candidate for `preserve`) and the ruleset. Two paths collide when their resolved paths are equal, or when both exist and refer to the same file (`os.path.samefile`, which covers symlinks and hard links). The error names the output path and the input path.
+2. **Occupied path.** If a planned artifact path exists and is a directory or any other non-regular file, the command exits 64 naming that path.
+3. **Filename collision.** Two check IDs that map to the same witness filename, compared case-insensitively, exit 64 naming both IDs.
+4. **Output alias.** Two planned outputs that resolve to the same path or refer to the same existing file exit 64 naming both outputs. This covers a symlink to a witness path before the witness exists.
+
+The same planned paths are used for writing, Calc replay, and the JSON references, so the preflight describes exactly what the run writes.
+
+#### Witness filenames
+
+The CLI derives one safe filename component from each check ID:
+
+1. Replace every character outside `[A-Za-z0-9._-]` with `_`.
+2. Strip leading dots.
+3. Cap the length at a fixed maximum, chosen so the `_witness.xlsx` and `_witness_recalc.xlsx` suffixes still fit in a filename.
+4. If the result is empty, `.`, or `..`, use `check`.
+
+The component never contains a path separator, so every artifact stays directly inside `D`. The same component is used for preflight, writing, Calc replay, and the JSON references. Check IDs that already consist of safe characters keep their existing filenames, so the shipped check IDs (`discount_cap`, `margin_floor`, `no_div_error_B24`) still produce `discount_cap_witness.xlsx` and so on. `preserve_<target>_witness.xlsx` is built from the validated target cell reference and follows the same rules.
+
+#### Replay and verdict replacement
+
+With `--replay`, each Violation found check is replayed against its own witness. The command evaluates the six report cells (B18, B19, B20, B21, B22, B24) at the witness inputs, recalculates the witness workbook in Calc, and compares the two using the replay comparison rules. A cell is checked against the check's dependency cone:
+
+- Policy checks: the cone of the policy target plus the cone of its threshold cell, when the policy has one.
+- Definedness checks: the cone of the check target.
+
+Outcomes:
+
+- A mismatch on a cell inside the cone replaces the final verdict with Unable to verify. The reason names the cell and both exact values (`replay mismatch in dependency cone at <cell>: Z3 <value> vs Calc <value> (compiler fault)`), `affected_cell` is that cell, and `witness` is null. The entry keeps `original_verdict`, `original_witness`, `original_reason`, and `original_affected_cell`.
+- A mismatch on a cell outside the cone, `z3_unavailable`, and `calc_unavailable` leave the verdict unchanged. The replay record still lists them, and the summary prints them.
+- When Calc is missing or fails, `replay.available` is false with the first reason, and every cell of each replayed check is `calc_unavailable`.
+
+#### Stale-cache warnings
+
+For each workbook, the command recomputes the report cells at the workbook's stored input literals and compares each result with the stored cell value of the source workbook. The stored value comes from the same format-independent reader that reads the recalculated workbook for Calc replay (`read_stored_values` in `replay.py`), not from `CellData.cached`, so a display number format on a cell (for example a date format on B21) does not create a false warning. Comparison uses the replay comparison rules, and a genuinely different stored value still warns. Each difference adds a top-level warning of the form `stale cached value at <cell>: cached <v>, recomputed <v>`. Warnings never change a verdict. The check is skipped when the workbook does not validate against the ruleset or the stored inputs are outside the declared bounds. For `preserve`, both workbooks are checked, the candidate first, and baseline warnings are prefixed `baseline workbook: `.
 
 ## Data Models
 
@@ -484,16 +554,75 @@ Exit codes: 0 when every check is Verified, 1 when any check is Violation found,
 
 ```python
 class ResultJson(TypedDict):
-    workbook: dict          # {"name": ..., "sha256": ...}
-    domain: str
-    results: list[dict]     # one CheckResult per check, witness values as exact "num/den" strings plus display text
+    command: Literal["verify", "preserve"]
+    workbook: dict            # {"name", "sha256"}; the candidate workbook for preserve
+    baseline: dict | None     # {"name", "sha256"} for preserve, else null
+    ruleset: dict             # {"name"}
+    domain: str               # domain text of the first result, "" when there are no results
+    timeout_ms: int           # per-query timeout of the first result, 3000 when there are no results
+    replay: dict              # {"requested": bool, "available": bool | None, "reason": str | None}
+    warnings: list[str]       # stale-cache warnings
+    results: list[ResultEntry]
+    exit_code: int            # 0, 1 or 2; matches the process exit code
+
+class ResultEntry(TypedDict):
+    check_id: str             # preserve uses "preserve_<target>"
+    kind: Literal["policy", "defined", "preserve"]
+    rule: str
+    verdict: str              # final verdict, after any replay replacement
+    reason: str | None
+    affected_cell: str | None
+    witness: WitnessJSON | None
+    smtlib_proof: str | None
+    timeout_ms: int
+    warnings: list[str]       # per-check warnings
+    replay: ReplayJSON | None # null unless --replay replayed this check
+    original_verdict: str | None          # set only when replay replaced the verdict
+    original_witness: WitnessJSON | None
+    original_reason: str | None
+    original_affected_cell: str | None
+
+class WitnessJSON(TypedDict):
+    inputs: dict[str, int | bool]
+    cells: dict[str, str | bool | None]   # exact "num" or "num/den" strings, JSON booleans, null for undefined
+    display: dict[str, str]               # display strings, for people only
+    violation_kind: str       # policy_false, target_undefined, quote_changed, quote_undefined
+    undefined_cell: str | None
+    minimal: bool
+    minimality_reason: str | None
+    smtlib_witness: str
+    smtlib_below: str | None
+    baseline_quote: str | None            # exact; set for preserve witnesses
+    candidate_quote: str | None
+
+class ReplayJSON(TypedDict):
+    witness_path: str                     # file name inside the output directory
+    recalculated_path: str | None         # null when Calc was unavailable
+    calc_unavailable_reason: str | None
+    cells: dict[str, ReplayCell]          # all six report cells: B18, B19, B20, B21, B22, B24
+    mismatches: list[str]
+    cone_mismatches: list[str]            # mismatches inside the check's dependency cone
+    unavailable: list[str]
+
+class ReplayCell(TypedDict):
+    outcome: Literal["match", "mismatch", "z3_unavailable", "calc_unavailable"]
+    z3_value: str | bool | None
+    z3_defined: bool | None
+    z3_status: str | None
+    calc_value: str | bool | dict | None  # exact value | {"error": code} | {"text": s} | null
+    in_policy_cone: bool
+    reason: str | None
 ```
+
+`witness.cells` holds the cells of that check's compiled dependency cone, not all report cells. In a `preserve` witness the keys carry a `baseline!` or `candidate!` prefix. `display` holds entries for the report cells present in `cells` (prefixed the same way), plus `baseline_quote` and `candidate_quote` for preserve witnesses.
 
 Validation rules:
 - `verdict` is exactly one of the three product strings.
 - Unable to verify always has a non-empty `reason`. It has `affected_cell` when a cell caused it.
 - Violation found always has a witness whose SMT-LIB query reproduces `sat` when run under the `z3` binary.
 - Exact values are stored as fractions (`"5500"`, `"-1/2"`). Display strings are separate fields.
+- An entry whose `original_verdict` is set has verdict Unable to verify, a null `witness`, and an `affected_cell` listed in `replay.cone_mismatches`.
+- `exit_code` equals the process exit code and is derived from the final `verdict` values.
 
 ## Rounding and Numeric Agreement
 
@@ -931,7 +1060,7 @@ For any run, the SHA-256 of the input workbook file before and after is identica
 | Text or Excel-error literal referenced | Any cone cell holds a text or error literal, used or not | Unable to verify, reason names the literal cell (conservative rule) | User replaces the literal |
 | Blank ordinary dependency | A referenced cell is absent and is neither a mapped input nor the target | Treated as 0, no verdict change, listed in the cone's `empty` set | None |
 | Missing sheet or invalid file | Load failure | CLI exits 64 with message | None |
-| Stale cache | Recomputed baseline value differs from cached value | Warning in the result. Verdict is unaffected, because verdicts use formulas. | User recalculates in Excel |
+| Stale cache | Recomputed value differs from the source workbook's stored value, read with the format-independent reader | Warning in the result. Exit code unchanged. Verdict is unaffected, because verdicts use formulas. | User recalculates in Excel |
 | LibreOffice missing | `soffice` not found | Replay reports unavailable, verdicts still emitted | Set `PROOFSHEET_SOFFICE` |
 | LibreOffice mismatch outside the policy cone | Calc value differs from the compiler's evaluation of a report cell the policy does not depend on | Cell reported as mismatch with both values. Verdict unchanged. | Investigate with the SMT-LIB query |
 | LibreOffice mismatch inside the policy cone | Calc value differs on a cell the verdict depends on | Compiler fault: verdict becomes Unable to verify, reason names the cell and both values, original verdict and witness retained in `result.json`. The CLI exit code is computed from the final verdict (2 unless another check is Violation found, which gives 1) | Fix the compiler, re-run |

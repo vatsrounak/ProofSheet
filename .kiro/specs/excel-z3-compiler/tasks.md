@@ -169,18 +169,18 @@ Three themes from the revised design run through the plan:
     - Record `in_policy_cone` per cell. A mismatch or unavailable cell outside the policy cone leaves that policy's Verdict, Witness, and proof unchanged. A mismatch inside the cone is a compiler fault: replace the Verdict with "Unable to verify" naming the cell, the Z3 value, and the Calc value, and keep the original Verdict and Witness
     - When Calc is missing, record calc_unavailable for every cell and leave the Verdict unchanged
     - _Requirements: 9.3, 9.4, 9.5, 9.9, 9.10, 9.11_
-  - [ ] 6.5 Implement `backend/compiler/cli.py` and `__main__.py`
+  - [x] 6.5 Implement `backend/compiler/cli.py` and `__main__.py`
     - Add `verify` and `preserve` commands, exit codes 0, 1, 2, and 64 computed from the final Verdict after any replay-induced replacement, and witness workbook output
     - Write `result.json` with the fields in requirement 10.3, including per-cell replay outcomes, the original Verdict and Witness when replay replaced the Verdict, and the cached-value warning
     - _Requirements: 10.1, 10.2, 10.3, 10.5, 9.11_
-  - [ ] 6.6 Write unit tests for display, replay file handling, and CLI
+  - [x] 6.6 Write unit tests for display, replay file handling, and CLI
     - Cover `$55.00`, `$61.05`, `11.2%`, `18.6%`, `20.0%`, `45.0%`, witness copy differs only in B4 to B6, source hash unchanged, output path guard, exit codes (including a replay-induced fault changing the exit code), and `result.json` shape
     - _Requirements: 9.1, 9.2, 9.5, 10.2, 10.3, 10.4, 10.5, 10.6_
   - [x] 6.7 Write tests for `evaluate_at_witness` in `backend/tests/test_replay_evaluation.py`
     - At 101, TRUE, TRUE expect B18, B19, B20, B21, B22, B24 equal to 4500, 5500, 4500, 1120, 555500, and −100/149
     - Derive a workbook with an unsupported formula in B22 only (edit a copy of the repaired revision in `tmp_path`) and confirm B22 is `unavailable` with a reason while the other cells evaluate
     - _Requirements: 9.7, 9.8, 11.13, 11.14_
-  - [ ] 6.8 Write tests for `compare_with_calc` outcomes and fault handling in `backend/tests/test_replay_compare.py`
+  - [x] 6.8 Write tests for `compare_with_calc` outcomes and fault handling in `backend/tests/test_replay_compare.py`
     - Build recalculated files with openpyxl so no Calc is needed, and cover match, mismatch, z3_unavailable, calc_unavailable, the 1e-9 tolerance, and a Z3 undefined value against a Calc error
     - With B22 unsupported, confirm the discount policy Verdict is unchanged, B22 is z3_unavailable with a reason, and the other cells are still compared
     - Inject a mismatch at B21: the margin policy becomes "Unable to verify" naming B21 and both values with the original Verdict retained in `result.json`, and the discount policy Verdict is unchanged
