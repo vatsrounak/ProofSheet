@@ -3,6 +3,10 @@
     "4.5 Write property test for definedness tracking": {
       "status": "passed",
       "lastRunTimestamp": 1796332036797
+    },
+    "5.11 Write property test for exported query fidelity": {
+      "status": "passed",
+      "lastRunTimestamp": 1796388402898
     }
   },
   "executionHistory": {
@@ -468,6 +472,78 @@
         "executionId": "0fd53f5a-6fbc-44c0-8b0f-efb15acb5a4b",
         "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
         "timestamp": 1796387415105
+      }
+    ],
+    "5.7 Write property test for witness validity": [
+      {
+        "executionId": "2c89c7f6-6c1e-49cc-b938-3abc9cd112d5",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796388131338
+      },
+      {
+        "executionId": "2c89c7f6-6c1e-49cc-b938-3abc9cd112d5",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796388513664
+      }
+    ],
+    "5.9 Write fresh-solver replay tests for exported queries in `backend/tests/test_query_replay.py`": [
+      {
+        "executionId": "2c89c7f6-6c1e-49cc-b938-3abc9cd112d5",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796388132321
+      },
+      {
+        "executionId": "2c89c7f6-6c1e-49cc-b938-3abc9cd112d5",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796388514428
+      },
+      {
+        "executionId": "37d0e80c-cc12-4535-8e47-ebd8ce9ad519",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796389330368
+      },
+      {
+        "executionId": "37d0e80c-cc12-4535-8e47-ebd8ce9ad519",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796389512436
+      }
+    ],
+    "5.8 Write property test for preservation": [
+      {
+        "executionId": "2c89c7f6-6c1e-49cc-b938-3abc9cd112d5",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796388513707
+      }
+    ],
+    "5.10 Write tests for solver unknown after the first sat in `backend/tests/test_minimization_unknown.py`": [
+      {
+        "executionId": "2c89c7f6-6c1e-49cc-b938-3abc9cd112d5",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796388516008
+      },
+      {
+        "executionId": "37d0e80c-cc12-4535-8e47-ebd8ce9ad519",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796389330567
+      },
+      {
+        "executionId": "37d0e80c-cc12-4535-8e47-ebd8ce9ad519",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796389511668
+      }
+    ],
+    "5.11 Write property test for exported query fidelity": [
+      {
+        "executionId": "2c89c7f6-6c1e-49cc-b938-3abc9cd112d5",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796388516308
+      }
+    ],
+    "5. Policy verification": [
+      {
+        "executionId": "2c89c7f6-6c1e-49cc-b938-3abc9cd112d5",
+        "chatSessionId": "sess_a020d4ad-34f0-4d29-a2fc-df97e5c111bb",
+        "timestamp": 1796388516343
       }
     ]
   }

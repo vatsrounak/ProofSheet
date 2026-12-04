@@ -82,7 +82,7 @@ Three themes from the revised design run through the plan:
     - Confirm that text captured after the pop lacks them, and that the test fails on such a capture
     - _Requirements: 4.7, 11.12_
 
-- [ ] 5. Policy verification
+- [x] 5. Policy verification
   - [x] 5.1 Implement `backend/compiler/ruleset.py`
     - Load and validate the ruleset: one minimized input, int bounds, input cells are literals of the declared kind, well-formed cell addresses
     - Reject missing (blank) mapped inputs, formula-valued inputs, and literals of the wrong declared type (B4 not a whole number, B5 or B6 not Boolean) before policy verification, each yielding Unable to verify with the affected cell and a reason
@@ -120,30 +120,31 @@ Three themes from the revised design run through the plan:
     - Unsupported dependency, circular reference, empty domain (min above max), input cell holding a formula, and injected solver `unknown` before any violation is found, each with a non-empty reason and affected cell where applicable
     - Assert independent checks still return verdicts
     - _Requirements: 3.4, 3.5, 5.4, 11.5_
-  - [ ] 5.7 Write property test for witness validity
+  - [x] 5.7 Write property test for witness validity
     - **Property 2: Witness validity**
     - **Validates: Requirements 6.1, 6.6**
-  - [ ] 5.8 Write property test for preservation
+  - [x] 5.8 Write property test for preservation
     - **Property 6: Preservation**
     - **Validates: Requirements 8.3, 8.4**
-  - [ ] 5.9 Write fresh-solver replay tests for exported queries in `backend/tests/test_query_replay.py`
+  - [x] 5.9 Write fresh-solver replay tests for exported queries in `backend/tests/test_query_replay.py`
     - Load each reported query into a new `z3.Solver` separate from the verifier's solver, parsed with `from_string`
     - Witness_Query returns sat and pins 101, TRUE, TRUE (original, both policies), 151, TRUE, TRUE (rev1b), and 250, FALSE, FALSE (unguarded B24)
     - Below_Witness_Query returns unsat with bounds `B4 <= 100`, `B4 <= 150`, and `B4 <= 249` respectively
     - Proof query returns unsat for cap-only discount and repaired margin
     - Confirm each query contains the violation condition and the bound or pins of its own scope
+    - Compare the exported proof predicate with an independently constructed predicate over unconstrained cell symbols for policy, definedness, and price-preservation proofs. Confirm the comparison rejects a literal false replacement
     - Confirm rev1b's cell definitions pinned to 101, TRUE, TRUE with the violation asserted return unsat
     - _Requirements: 6.7, 6.8, 6.9, 11.10, 11.12_
-  - [ ] 5.10 Write tests for solver unknown after the first sat in `backend/tests/test_minimization_unknown.py`
+  - [x] 5.10 Write tests for solver unknown after the first sat in `backend/tests/test_minimization_unknown.py`
     - Use an injected solver whose scripted answers per query index can be sat, unsat, or unknown, with a scripted `reason_unknown()` text, and which records the scope depth at every `reason_unknown()` call and every `pop()`
-    - During minimization: unknown on the second query after the first sat. Confirm "Violation found", the original saved witness, `minimal = false`, a non-empty Minimality_Reason naming the query and equal to the injected reason, `smtlib_below = None`, and a Witness_Query that replays sat in a fresh solver
-    - Final witness handling, pinned re-solve: answer every earlier query normally, then return unknown on the pinned re-solve. Confirm the saved first-sat inputs and cell values are returned, `minimal = false`, `smtlib_below = None`, the Minimality_Reason equals the injected reason, and the Witness_Query loads into a fresh solver, returns sat, and pins the saved inputs
+    - During minimization: unknown on the second query after the first sat. Confirm "Violation found", the original saved witness, `minimal = false`, a Minimality_Reason naming the query and including the verbatim injected reason, `smtlib_below = None`, and a Witness_Query that replays sat in a fresh solver
+    - Final witness handling, pinned re-solve: answer every earlier query normally, then return unknown on the pinned re-solve. Confirm the saved first-sat inputs and cell values are returned, `minimal = false`, `smtlib_below = None`, the Minimality_Reason names the query and includes the verbatim injected reason, and the Witness_Query loads into a fresh solver, returns sat, and pins the saved inputs
     - Final witness handling, below-witness: answer every earlier query normally, then return unknown on the Below_Witness_Query. Confirm the same outcomes as the pinned re-solve case
     - Scope-depth check: in all three cases above, assert every `reason_unknown()` call happened at the query's own scope depth, before the matching `pop()`
     - First-SAT-differs-from-minimized: script the first sat model at 3,000 seats with a later unknown. Confirm the returned witness inputs, cell values, and Witness_Query equal the saved first-sat values and not a recomputed or minimized witness
-    - Confirm the Witness_Query is rendered without a further solver check by asserting the injected solver receives no extra `check()` for it
+    - Confirm the Witness_Query is rendered without a further solver check. Count calls on the injected solver and guard `check()` on the separate solver during rendering. Confirm the guard catches an intentionally added call
     - _Requirements: 6.5, 6.10, 6.11, 6.12, 6.13, 11.11, 11.16, 11.17, 11.18, 11.19_
-  - [ ] 5.11 Write property test for exported query fidelity
+  - [x] 5.11 Write property test for exported query fidelity
     - **Property 11: Exported query fidelity**, including results with `minimal = false`: the saved witness's `smtlib_witness` replays sat and pins the saved inputs, `smtlib_below` is absent, and `minimality_reason` is non-empty, wherever the unknown occurs after the first sat (binary search, Boolean fixing, pinned re-solve, or below-witness query)
     - **Validates: Requirements 4.7, 6.7, 6.8, 6.9, 6.10, 6.11, 6.12, 6.13**
 
