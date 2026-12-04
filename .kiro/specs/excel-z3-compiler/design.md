@@ -620,37 +620,45 @@ BEGIN
     END IF
   END WHILE
 
-  // lo = smallest seat count with a violation
-  fixed ← [m = lo]
-  FOR each other input v IN ruleset order DO
-    FOR each value x IN ascending order of v's domain DO       // FALSE before TRUE
-      S.push(); S.add(violation); S.add(fixed); S.add(v = x)
-      status ← S.check()
-      reasonText ← IF status = unknown THEN S.reason_unknown() ELSE null   // read BEFORE the pop
-      S.pop()
-      IF status = sat THEN
-        fixed ← fixed ∪ [v = x]
-        BREAK
-      END IF
-      IF status = unknown THEN
-        RETURN unprovenResult(original, reason ← "solver unknown fixing " + v + " = " + x + ": " + reasonText)
-      END IF
-    END FOR
+  // lo = smallest seat count with a violation; call it s
+  s ← lo
+  fixed ← [m = s]
+  // Booleans are fixed in worksheet order of their input cell addresses (row, then column),
+  // so B5 comes before B6. This order does not depend on the order of inputs in the ruleset JSON.
+  // Other (non-minimized) integer inputs stay symbolic here: they are only bounded by the domain.
+  FOR each Boolean input b IN ascending order of cell address (row, then column) DO
+    S.push(); S.add(violation); S.add(fixed); S.add(b = FALSE)    // FALSE is tried first
+    status ← S.check()
+    reasonText ← IF status = unknown THEN S.reason_unknown() ELSE null   // read BEFORE the pop
+    S.pop()
+    IF status = sat THEN
+      fixed ← fixed ∪ [b = FALSE]
+    ELSE IF status = unsat THEN
+      fixed ← fixed ∪ [b = TRUE]                      // a violation exists at s, so TRUE must be feasible
+    ELSE
+      RETURN unprovenResult(original, reason ← "solver unknown fixing " + b + " = FALSE: " + reasonText)
+    END IF
   END FOR
 
-  // All inputs are fixed. Build the final Witness_Query as text from the fixed values.
-  finalInputs ← valuesOf(fixed)
-  finalQuery ← renderPinnedQuery(compiled.assertions, domainConstraints, violation, finalInputs)
-
-  // Re-solve with the pinned inputs only to read exact cell values from a model.
-  S.push(); S.add(violation); pin every input in finalInputs
+  // Pinned re-solve: violation, m = s, and every Boolean fixed. The model gives exact cell values
+  // and the values of the remaining integer inputs. Those integers are not minimized; they are
+  // whatever satisfying value this model returns.
+  S.push(); S.add(violation); S.add(fixed)
   status ← S.check()
   reasonText ← IF status = unknown THEN S.reason_unknown() ELSE null     // read BEFORE the pop
-  IF status = sat THEN finalCells ← exactCellValues(S.model()) END IF
+  IF status = sat THEN
+    M2 ← S.model()
+    finalCells ← exactCellValues(M2)
+    finalInputs ← fixed values ∪ exactInputValues(M2) restricted to the remaining integer inputs
+  END IF
   S.pop()
   IF status ≠ sat THEN
     RETURN unprovenResult(original, reason ← "pinned witness query returned " + status + ": " + reasonText)
   END IF
+
+  // Build the final Witness_Query as text with every declared input pinned to its exact returned
+  // value (minimized input, every Boolean, every other integer). No further check is run.
+  finalQuery ← renderPinnedQuery(compiled.assertions, domainConstraints, violation, finalInputs)
 
   IF lo = m.min THEN
     below ← null                                      // nothing below the domain minimum
@@ -694,7 +702,7 @@ END
 - `violation` mentions only compiled cells and domain inputs.
 
 **Postconditions:**
-- On `minimal = true`, no domain point with a smaller minimized input violates the policy, and among points with that seat count, the Boolean inputs are the lexicographically smallest violating combination (FALSE before TRUE, in ruleset order).
+- On `minimal = true`, no domain point with a smaller minimized input violates the policy, and among points with that seat count, the Boolean inputs are the lexicographically smallest violating combination (FALSE before TRUE, in worksheet order of their cell addresses: row, then column, so B5 before B6). Other integer inputs are not minimized; they take the value from the pinned model, and minimality is claimed only over seats, then Booleans.
 - The returned witness satisfies the `violation` formula exactly.
 - `smtlib_witness` contains the cell definitions, the domain, the violation, and one equality per input pinned to the returned value. It is rendered as text from the saved values and the compiled assertions, so it does not depend on a second successful solver check. A fresh Z3 solver loading it returns sat.
 - The original SAT model's inputs and cell values are saved as soon as the first violation query returns sat, before any other query runs, and are never mutated.

@@ -203,7 +203,7 @@ def test_bool_number_comparison_is_unsupported(tmp_path):
         wb = make_wb(tmp_path, {"D1": f})
         with pytest.raises(CompileError) as ei:
             pipeline(wb, "D1")
-        assert ei.value.cell == "D1" and "mixes" in ei.value.reason
+        assert ei.value.cell == "D1" and "mixes Boolean and number" in ei.value.reason
 
 
 def test_bool_coerces_in_arithmetic(tmp_path):

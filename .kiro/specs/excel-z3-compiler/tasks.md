@@ -94,15 +94,15 @@ Three themes from the revised design run through the plan:
     - Treat an undefined target or threshold as an Excel error and never use its numeric value. The policy violation condition is `Not(def_target) ∨ Not(def_threshold) ∨ (def_target ∧ def_threshold ∧ ¬comparison)`, so an unconstrained value of an undefined cell can neither create nor hide a violation. A model with an undefined target or threshold gives Violation found with `violation_kind = target_undefined` and the undefined cell shown (Requirements 5.3, 7.3). A model with both cells defined and a false comparison gives `policy_false`
     - Record the three-second timeout separately in the result (and later in the Proof Receipt), because captured SMT-LIB text does not carry the solver timeout
     - _Requirements: 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 6.9, 7.3_
-  - [ ] 5.3 Implement the minimal witness search and query export in `verify.py`
+  - [x] 5.3 Implement the minimal witness search and query export in `verify.py`
     - Immediately after the first violation query returns sat, and before any other query runs, save the original model's exact input values and exact cone cell values in a `SavedSat` record that is never mutated afterwards
     - Render the Witness_Query as SMT-LIB text from the compiled assertions, the Domain, the violation condition, and one equality per saved input value, using a throwaway solver that is never checked. Do not run a second solver check to build it
-    - Binary search on `seats <= m`, lexicographic fixing of B5 then B6 (FALSE before TRUE), exact witness values from the model
-    - After minimization, render the final Witness_Query as text from the fixed input values, then run one pinned re-solve only to read exact cell values
+    - Binary search on `seats <= m`, then fix Boolean inputs in worksheet address order (B5 before B6, FALSE before TRUE) while leaving the remaining integer inputs symbolic
+    - Re-solve with the minimized input and Boolean choices fixed to read exact cell values and any remaining integer inputs, then render the final Witness_Query with every declared input pinned
     - Export the Below_Witness_Query with `m <= witness - 1` (omitted at the domain minimum), captured after its `check()` and before its `pop()`
     - For every query after the first sat (binary search, Boolean fixing, pinned re-solve, Below_Witness_Query), read `reason_unknown()` after `check()` and before the matching `pop()`
     - On unknown from any of those queries, return "Violation found" with the saved witness (inputs, cell values, and its Witness_Query), `minimal = false`, a Minimality_Reason naming the query and the captured solver reason, and no Below_Witness_Query
-    - _Requirements: 6.1, 6.2, 6.5, 6.6, 6.7, 6.8, 6.10, 6.11, 6.12, 6.13, 4.7_
+    - _Requirements: 6.1, 6.2, 6.5, 6.6, 6.7, 6.8, 6.10, 6.11, 6.12, 6.13, 6.14, 7.4, 4.7_
   - [ ] 5.4 Implement `verify_preserved` and `verify_all`
     - Compile baseline and candidate with distinct revision namespaces (for example "base" and "cand") over shared input symbols, and reject equal namespaces before compiling
     - Check the combined base Domain for satisfiability before the violation query, as in task 5.2

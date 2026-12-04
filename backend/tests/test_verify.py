@@ -119,7 +119,7 @@ def test_original_violates_and_matches_oracle(pid, target, thr, cmp):
     assert r.timeout_ms == 3000
     assert r.rule_text == f"{target} {POLICY[pid].comparison} {thr}"
     w = r.witness
-    assert w.minimal is False and w.smtlib_below is None
+    assert w.minimal is True and w.smtlib_below is not None and w.minimality_reason is None
     assert w.violation_kind == "policy_false" and w.undefined_cell is None
     vals = oracle.evaluate_workbook(ORIGINAL, oracle_env(w), [target, thr, "B19"])
     assert not cmp(vals[target], vals[thr])

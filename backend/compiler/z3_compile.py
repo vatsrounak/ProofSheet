@@ -205,7 +205,13 @@ class _Compiler:
                 return Term(x * y, both, "num")
             return Term(x / y, z3.And(both, y != 0), "num")
         if a.sort != b.sort:
-            raise self.fail(f"comparison {op!r} mixes a Boolean and a number")
+            def kind(t: Term) -> str:
+                return "bool" if t.sort == "bool" else "number"
+
+            raise self.fail(
+                f"comparison mixes Boolean and number: left {_operand_text(node.left)} ({kind(a)}), "
+                f"right {_operand_text(node.right)} ({kind(b)}), operator {op}"
+            )
         if a.sort == "bool" and op in ("=", "<>"):
             eq = a.value == b.value
             return Term(eq if op == "=" else z3.Not(eq), both, "bool")
@@ -322,6 +328,18 @@ def domain_constraints(inputs: Sequence[InputSpecLike], compiled: Compiled) -> l
         if spec.max is not None:
             cons.append(x <= spec.max)
     return cons
+
+
+def _operand_text(node: Node) -> str:
+    """Short text for an operand in a diagnostic: cell ref, literal, or 'expression'."""
+    if isinstance(node, Ref):
+        return node.cell
+    if isinstance(node, Num):
+        v = node.value
+        return str(v.numerator) if v.denominator == 1 else f"{v.numerator}/{v.denominator}"
+    if isinstance(node, BoolLit):
+        return "TRUE" if node.value else "FALSE"
+    return "expression"
 
 
 def capture_query(solver: z3.Solver) -> str:

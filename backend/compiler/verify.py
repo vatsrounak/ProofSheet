@@ -1,12 +1,12 @@
 """Verdict driver: check one policy or one definedness check over the whole domain.
 
-Implements design Component 6, "Check driver" and "Division check", for
-Requirements 5.x, 6.8, 6.9 and 7.x. Task 5.2 scope only: the first violation
-query decides the verdict and its first sat model is saved as the witness.
+Implements design Component 6, "Check driver", "Division check" and "Minimal
+witness search" (Tasks 5.2 and 5.3). The first violation query decides the
+verdict and its sat model is saved. The search then returns the smallest
+violating deal over undefined-target, undefined-threshold and failed-comparison
+points together, or falls back to the saved witness on any unknown.
 
-Not here yet (TODO): minimal witness search, Below_Witness_Query and the
-unproven-minimality fallbacks (Task 5.3); ``verify_preserved`` and
-``verify_all`` (Task 5.4).
+Not here yet (TODO): ``verify_preserved`` and ``verify_all`` (Task 5.4).
 
 Choices
 -------
@@ -23,10 +23,14 @@ Choices
   checked. The factory is therefore called at most once per check.
 * ``reason_unknown()`` and ``capture_query`` are called before the matching
   ``pop()``. Values are copied out of the model before the pop.
-* Witness: ``minimal`` is always False in this task, ``smtlib_below`` is None,
-  and ``minimality_reason`` is the fixed text ``MINIMALITY_NOT_PERFORMED``.
-  The witness inputs are whatever the first sat model returned, not the
-  smallest violating deal.
+* Tie-break (Requirement 6.2): Booleans are fixed in worksheet address order (row, then
+  column), FALSE before TRUE, with other integer inputs left symbolic. A final pinned
+  re-solve reads their exact values and the cell values from one model.
+* Witness: after a complete search ``minimal`` is True and the inputs are the
+  smallest violating deal (minimized input first, then the other inputs in
+  declared order, FALSE before TRUE). On any unknown or unexpected status the
+  saved first-sat witness is returned with ``minimal`` False, no below query,
+  and a ``minimality_reason`` naming the step and the solver reason.
 * Undefined cell: ``Witness.undefined_cell`` names it, and the same name is set
   as ``CheckResult.affected_cell``. Target first, then threshold. For
   ``policy_false`` both are None. For Unable to verify, ``affected_cell`` is
@@ -39,6 +43,7 @@ Choices
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -46,7 +51,7 @@ from typing import Callable, Literal
 
 import z3
 
-from .depgraph import ConeReport, build_graph, cone_of, parse_workbook
+from .depgraph import ConeReport, build_graph, cell_key, cone_of, parse_workbook
 from .ruleset import CheckSpec, PolicySpec, Ruleset, validate_ruleset
 from .workbook import LoadedWorkbook
 from .z3_compile import (
@@ -61,7 +66,6 @@ from .z3_compile import (
 
 __all__ = [
     "CheckResult",
-    "MINIMALITY_NOT_PERFORMED",
     "SavedSat",
     "Verdict",
     "Witness",
@@ -73,7 +77,6 @@ __all__ = [
 
 Verdict = Literal["Violation found", "Verified for the stated inputs", "Unable to verify"]
 
-MINIMALITY_NOT_PERFORMED = "minimization not yet performed (Task 5.3)"
 NAMESPACE = "policy"
 
 SolverFactory = Callable[[], z3.Solver]
@@ -266,7 +269,14 @@ def _run(
         else:
             t_thr = Term(z3.RealVal(threshold_value), z3.BoolVal(True), "num")
         if t_target.sort != t_thr.sort:
-            return ctx.unable("comparison mixes a Boolean and a number", target)
+            def kind(t: Term) -> str:
+                return "bool" if t.sort == "bool" else "number"
+
+            thr_name = threshold_cell if threshold_cell is not None else str(threshold_value)
+            return ctx.unable(
+                f"cannot compare {target} ({kind(t_target)}) with {thr_name} ({kind(t_thr)}) using {comparison}",
+                target,
+            )
         cmp = _compare(comparison, _num(t_target), _num(t_thr))
         violation = z3.Or(
             z3.Not(t_target.defined),
@@ -285,7 +295,7 @@ def _run(
     if status != z3.sat:
         return ctx.unable("solver unknown: " + str(S.reason_unknown()))
 
-    # (f) violation query
+    # (f) first violation query. On sat, save the model before the pop.
     S.push()
     S.add(violation)
     status = S.check()
@@ -298,25 +308,136 @@ def _run(
         S.pop()
         return ctx.unable("solver unknown: " + reason)
     saved = _save_sat(S.model(), compiled, ruleset)  # before the pop
-    m = S.model()
-    undefined: str | None = None
-    if not z3.is_true(m.eval(t_target.defined, model_completion=True)):
-        undefined = target
-    elif comparison is not None and not z3.is_true(m.eval(t_thr.defined, model_completion=True)):
-        undefined = threshold_cell
     S.pop()
 
-    witness = Witness(
-        inputs=saved.inputs,
-        cells=saved.cells,
-        violation_kind="target_undefined" if undefined else "policy_false",
+    original = _make_witness(
+        saved.inputs,
+        saved.cells,
+        target=target,
+        threshold_cell=threshold_cell if comparison is not None else None,
         minimal=False,
-        minimality_reason=MINIMALITY_NOT_PERFORMED,
+        minimality_reason=None,
         smtlib_witness=_render_witness_query(compiled, domain, violation, saved.inputs),
         smtlib_below=None,
-        undefined_cell=undefined,
     )
-    return ctx.result("Violation found", witness=witness, affected_cell=undefined)
+
+    # (g) minimal witness search. Any unknown or unexpected status falls back to `original`.
+    witness = _minimize(S, compiled, ruleset, domain, violation, original, target,
+                        threshold_cell if comparison is not None else None)
+    return ctx.result("Violation found", witness=witness, affected_cell=witness.undefined_cell)
+
+
+def _make_witness(inputs, cells, *, target, threshold_cell, **kw) -> Witness:
+    """Classify by Requirement 7.4 from these cell values: target first, then threshold."""
+    undefined = None
+    if cells.get(target, True) is None:
+        undefined = target
+    elif threshold_cell is not None and cells.get(threshold_cell, True) is None:
+        undefined = threshold_cell
+    return Witness(
+        inputs=inputs,
+        cells=cells,
+        violation_kind="target_undefined" if undefined else "policy_false",
+        undefined_cell=undefined,
+        **kw,
+    )
+
+
+def _pin(compiled, cell: str, value) -> z3.BoolRef:
+    raw = compiled.inputs[cell]
+    return raw == (z3.BoolVal(value) if isinstance(value, bool) else z3.IntVal(value))
+
+
+def _query(S, constraints, *, on_sat=None, capture=False):
+    """One scoped query. Reads the model, the reason and the SMT-LIB text before the pop."""
+    S.push()
+    S.add(*constraints)
+    status = S.check()
+    reason = text = result = None
+    if status == z3.unknown:
+        reason = str(S.reason_unknown())
+    elif status == z3.sat and on_sat is not None:
+        result = on_sat(S.model())
+    elif status == z3.unsat and capture:
+        text = capture_query(S)
+    S.pop()
+    return status, reason, text, result
+
+
+def _minimize(S, compiled, ruleset, domain, violation, original: Witness, target, threshold_cell) -> Witness:
+    def fallback(step: str, status, reason) -> Witness:
+        why = f"{step} returned {status}" + (f": {reason}" if reason else "")
+        return dataclasses.replace(original, minimal=False, minimality_reason=why)
+
+    mspec = ruleset.minimized_input
+    mvar = compiled.inputs[mspec.cell]
+    lo, hi = mspec.min, mspec.max
+
+    # Binary search for the smallest violating value of the minimized input.
+    while lo < hi:
+        mid = (lo + hi) // 2
+        step = f"binary search {mspec.cell} <= {mid}"
+        status, reason, _, _ = _query(S, [violation, mvar <= mid])
+        if status == z3.sat:
+            hi = mid
+        elif status == z3.unsat:
+            lo = mid + 1
+        else:
+            return fallback(step, status, reason)
+    s = lo
+
+    # Fix the Boolean inputs in worksheet address order (row, then column, so B5 before B6
+    # whatever the ruleset order), FALSE before TRUE. Non-minimized integer inputs stay
+    # symbolic here (domain bounds only), so they never constrain the Boolean choice.
+    fixed: dict[str, int | bool] = {mspec.cell: s}
+    bools = sorted((i for i in ruleset.inputs if i.kind == "bool"), key=lambda i: cell_key(i.cell))
+    for spec in bools:
+        pins = [_pin(compiled, c, v) for c, v in fixed.items()]
+        step = f"fixing {spec.cell} = FALSE"
+        status, reason, _, _ = _query(S, [violation, *pins, _pin(compiled, spec.cell, False)])
+        if status == z3.sat:
+            fixed[spec.cell] = False
+        elif status == z3.unsat:
+            fixed[spec.cell] = True  # a violation exists at the fixed prefix, so TRUE must hold
+        else:
+            return fallback(step, status, reason)
+
+    # Pinned re-solve with the minimized input and the Booleans fixed. Reads the exact
+    # value of every remaining integer input and of every cell from one model.
+    other_ints = [i.cell for i in ruleset.inputs if i.kind == "int" and not i.minimize]
+    pins = [_pin(compiled, c, v) for c, v in fixed.items()]
+
+    def read(m):
+        ints = {c: m.eval(compiled.inputs[c], model_completion=True).as_long() for c in other_ints}
+        return ints, {c: _exact(m, t) for c, t in compiled.cells.items()}
+
+    status, reason, _, res = _query(S, [violation, *pins], on_sat=read)
+    if status != z3.sat:
+        return fallback("pinned re-solve", status, reason)
+    ints, cells = res
+    fixed.update(ints)
+    final_inputs = {i.cell: fixed[i.cell] for i in ruleset.inputs}  # declared order
+
+    below = None
+    if s > mspec.min:
+        step = f"below-witness query {mspec.cell} <= {s - 1}"
+        status, reason, text, _ = _query(S, [violation, mvar <= s - 1], capture=True)
+        if status == z3.sat:
+            return fallback(step, status, reason)
+        if status != z3.unsat:
+            return fallback(step, status, reason)
+        below = text
+
+    return _make_witness(
+        final_inputs,
+        cells,
+        target=target,
+        threshold_cell=threshold_cell,
+        minimal=True,
+        minimality_reason=None,
+        smtlib_witness=_render_witness_query(compiled, domain, violation, final_inputs),
+        smtlib_below=below,
+    )
 
 
 def verify_policy(
@@ -359,5 +480,4 @@ def verify_defined(
     )
 
 
-# TODO(Task 5.3): minimal witness search and Below_Witness_Query.
 # TODO(Task 5.4): verify_preserved, verify_all.

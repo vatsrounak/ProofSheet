@@ -10,7 +10,7 @@ Evidence so far: the revised design, requirements, and regression-test plan in `
 - Requirements: [Requirement 6: Smallest violating witness](../.kiro/specs/excel-z3-compiler/requirements.md#requirement-6-smallest-violating-witness) (6.5, 6.11 to 6.13), with regression criteria 11.16 to 11.19 in Requirement 11
 - Tasks: [5.3 witness search and query export](../.kiro/specs/excel-z3-compiler/tasks.md), [5.10 unknown-after-first-sat tests](../.kiro/specs/excel-z3-compiler/tasks.md), [5.11 Property 11](../.kiro/specs/excel-z3-compiler/tasks.md)
 
-Next evidence: the implemented regression test and its actual result.
+The implemented tests steer the first SAT model to at least 3,000 seats. They inject `unknown` during binary search, the final pinned re-solve, and the below-witness query. Each result preserves the recorded model's exact inputs and cell values, and its pinned query replays as SAT. With no injected timeout, the same setup finds the 101-seat minimum. [Timeout regressions](../backend/tests/test_verify_minimization.py#L244)
 
 ## Preserving Boolean inputs during fixture recalculation
 
@@ -53,3 +53,9 @@ Review reproduced two ways malformed rulesets could reach the verifier. A repeat
 Kiro implemented policy and definedness verdicts. The driver checks that the base domain is satisfiable before asking Z3 for a violation. It exports the first exact counterexample with its inputs pinned, or captures the proof query while the violation assertion is still active. Fresh solvers replay the pinned witness as SAT and the proof query as UNSAT. The full suite passed with LibreOffice enabled at **486 passed, 0 failed, 0 skipped**. [Verifier](../backend/compiler/verify.py) · [Verdict and query replay tests](../backend/tests/test_verify.py)
 
 Review found that a pricing failure and an undefined threshold could occur at different seat counts. Kiro clarified the spec so Task 5.3 searches across both kinds of violation and classifies the result using the returned deal. An undefined threshold at 250 seats therefore cannot displace a smaller pricing failure at 101 seats. If a later solver query returns `unknown`, the original witness remains available and its minimality stays unproven. [Witness requirements](../.kiro/specs/excel-z3-compiler/requirements.md#requirement-6-smallest-violating-witness) · [Check driver](../.kiro/specs/excel-z3-compiler/design.md#check-driver)
+
+## Proving which deal fails first
+
+Kiro implemented the smallest-witness search and exported the solver query that proves no smaller seat count violates the same rule. The original pricing workbook returns 101 seats with annual billing and a referral. Moving the volume discount threshold moves the first failure to 151 seats. The original division check returns 250 seats with both flags false. Each pinned witness replays as SAT, and the corresponding below-witness query replays as UNSAT. [Minimality design](../.kiro/specs/excel-z3-compiler/design.md#minimal-witness-search) · [Witness regressions](../backend/tests/test_verify_minimization.py#L65)
+
+Review reproduced two ways to choose the wrong flags at the right seat count. Reordering the JSON input list could reverse Boolean priority, and pinning an extra integer early could rule out a smaller Boolean combination. Kiro switched to worksheet address order and left other integers free until the Boolean choices were fixed. The regressions confirm the correct witness and replay its exact inputs. The full suite passed with LibreOffice enabled at **504 passed, 0 failed, 0 skipped**. [Tie-breaking regressions](../backend/tests/test_verify_minimization.py#L319)
