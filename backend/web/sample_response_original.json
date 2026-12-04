@@ -1,0 +1,169 @@
+{
+  "report": {
+    "command": "verify",
+    "workbook": {
+      "name": "pricing_rev1_original.xlsx",
+      "sha256": "8f8a0a3720bae7b8a5e85fe3627c39778cb12658c28fb90a3cb9b1163cbb087a"
+    },
+    "baseline": null,
+    "ruleset": {
+      "name": "pricing_ruleset.json"
+    },
+    "domain": "B4 in [1, 5000]; B5 in {FALSE, TRUE}; B6 in {FALSE, TRUE}",
+    "timeout_ms": 3000,
+    "replay": {
+      "requested": false,
+      "available": null,
+      "reason": null
+    },
+    "warnings": [],
+    "results": [
+      {
+        "check_id": "discount_cap",
+        "kind": "policy",
+        "rule": "B20 <= B10",
+        "verdict": "Violation found",
+        "reason": null,
+        "affected_cell": null,
+        "witness": {
+          "inputs": {
+            "B4": 101,
+            "B5": true,
+            "B6": true
+          },
+          "cells": {
+            "B4": "101",
+            "B5": true,
+            "B6": true,
+            "B8": "10000",
+            "B18": "4500",
+            "B19": "5500",
+            "B20": "4500",
+            "B10": "4000"
+          },
+          "display": {
+            "B18": "45.0%",
+            "B19": "$55.00",
+            "B20": "45.0%"
+          },
+          "violation_kind": "policy_false",
+          "undefined_cell": null,
+          "minimal": true,
+          "minimality_reason": null,
+          "smtlib_witness": "; benchmark generated from python API\n(set-info :status unknown)\n(declare-fun B6 () Bool)\n(declare-fun B4 () Int)\n(declare-fun B5 () Bool)\n(declare-fun cell__policy__B18 () Real)\n(declare-fun def__policy__B18 () Bool)\n(declare-fun cell__policy__B19 () Real)\n(declare-fun def__policy__B19 () Bool)\n(declare-fun cell__policy__B20 () Real)\n(declare-fun def__policy__B20 () Bool)\n(assert\n (let ((?x26 (ite B6 1000.0 0.0)))\n (let ((?x13 (ite B5 1500.0 0.0)))\n (= cell__policy__B18 (+ (+ ?x13 (ite (< 100.0 (to_real B4)) 2000.0 0.0)) ?x26)))))\n(assert\n (let (($x19 (and (and true true) (ite (< 100.0 (to_real B4)) true true))))\n (let (($x29 (and (and (and true (ite B5 true true)) $x19) (and true (ite B6 true true)))))\n (= def__policy__B18 $x29))))\n(assert\n (= cell__policy__B19 (/ (* 10000.0 (- 10000.0 cell__policy__B18)) 10000.0)))\n(assert\n (let (($x41 (and (distinct 10000.0 0.0) true)))\n (= def__policy__B19 (and (and (and true (and true def__policy__B18)) true) $x41))))\n(assert\n (= cell__policy__B20 (/ (* (- 10000.0 cell__policy__B19) 10000.0) 10000.0)))\n(assert\n (let (($x41 (and (distinct 10000.0 0.0) true)))\n (= def__policy__B20 (and (and (and (and true def__policy__B19) true) true) $x41))))\n(assert\n (>= B4 1))\n(assert\n (<= B4 5000))\n(assert\n (let (($x62 (not def__policy__B20)))\n (or $x62 (not true) (and def__policy__B20 true (not (>= 4000.0 cell__policy__B20))))))\n(assert\n (= 101 B4))\n(assert\n (= B5 true))\n(assert\n (= B6 true))\n(check-sat)\n",
+          "smtlib_below": "; benchmark generated from python API\n(set-info :status unknown)\n(declare-fun B6 () Bool)\n(declare-fun B4 () Int)\n(declare-fun B5 () Bool)\n(declare-fun cell__policy__B18 () Real)\n(declare-fun def__policy__B18 () Bool)\n(declare-fun cell__policy__B19 () Real)\n(declare-fun def__policy__B19 () Bool)\n(declare-fun cell__policy__B20 () Real)\n(declare-fun def__policy__B20 () Bool)\n(assert\n (let ((?x26 (ite B6 1000.0 0.0)))\n (let ((?x13 (ite B5 1500.0 0.0)))\n (= cell__policy__B18 (+ (+ ?x13 (ite (< 100.0 (to_real B4)) 2000.0 0.0)) ?x26)))))\n(assert\n (let (($x19 (and (and true true) (ite (< 100.0 (to_real B4)) true true))))\n (let (($x29 (and (and (and true (ite B5 true true)) $x19) (and true (ite B6 true true)))))\n (= def__policy__B18 $x29))))\n(assert\n (= cell__policy__B19 (/ (* 10000.0 (- 10000.0 cell__policy__B18)) 10000.0)))\n(assert\n (let (($x41 (and (distinct 10000.0 0.0) true)))\n (= def__policy__B19 (and (and (and true (and true def__policy__B18)) true) $x41))))\n(assert\n (= cell__policy__B20 (/ (* (- 10000.0 cell__policy__B19) 10000.0) 10000.0)))\n(assert\n (let (($x41 (and (distinct 10000.0 0.0) true)))\n (= def__policy__B20 (and (and (and (and true def__policy__B19) true) true) $x41))))\n(assert\n (>= B4 1))\n(assert\n (<= B4 5000))\n(assert\n (or (not def__policy__B20) (not true) (and def__policy__B20 true (not (>= 4000.0 cell__policy__B20)))))\n(assert\n (<= B4 100))\n(check-sat)\n",
+          "baseline_quote": null,
+          "candidate_quote": null
+        },
+        "smtlib_proof": null,
+        "timeout_ms": 3000,
+        "warnings": [],
+        "replay": null,
+        "original_verdict": null,
+        "original_witness": null,
+        "original_reason": null,
+        "original_affected_cell": null
+      },
+      {
+        "check_id": "margin_floor",
+        "kind": "policy",
+        "rule": "B21 >= B11",
+        "verdict": "Violation found",
+        "reason": null,
+        "affected_cell": null,
+        "witness": {
+          "inputs": {
+            "B4": 101,
+            "B5": true,
+            "B6": true
+          },
+          "cells": {
+            "B4": "101",
+            "B5": true,
+            "B6": true,
+            "B8": "10000",
+            "B9": "4884",
+            "B18": "4500",
+            "B19": "5500",
+            "B21": "1120",
+            "B11": "2000"
+          },
+          "display": {
+            "B18": "45.0%",
+            "B19": "$55.00",
+            "B21": "11.2%"
+          },
+          "violation_kind": "policy_false",
+          "undefined_cell": null,
+          "minimal": true,
+          "minimality_reason": null,
+          "smtlib_witness": "; benchmark generated from python API\n(set-info :status unknown)\n(declare-fun B6 () Bool)\n(declare-fun B4 () Int)\n(declare-fun B5 () Bool)\n(declare-fun cell__policy__B18 () Real)\n(declare-fun def__policy__B18 () Bool)\n(declare-fun cell__policy__B19 () Real)\n(declare-fun def__policy__B19 () Bool)\n(declare-fun cell__policy__B21 () Real)\n(declare-fun def__policy__B21 () Bool)\n(assert\n (let ((?x26 (ite B6 1000.0 0.0)))\n (let ((?x13 (ite B5 1500.0 0.0)))\n (= cell__policy__B18 (+ (+ ?x13 (ite (< 100.0 (to_real B4)) 2000.0 0.0)) ?x26)))))\n(assert\n (let (($x19 (and (and true true) (ite (< 100.0 (to_real B4)) true true))))\n (let (($x29 (and (and (and true (ite B5 true true)) $x19) (and true (ite B6 true true)))))\n (= def__policy__B18 $x29))))\n(assert\n (= cell__policy__B19 (/ (* 10000.0 (- 10000.0 cell__policy__B18)) 10000.0)))\n(assert\n (let (($x42 (and (and (and true (and true def__policy__B18)) true) (and (distinct 10000.0 0.0) true))))\n (= def__policy__B19 $x42)))\n(assert\n (= cell__policy__B21 (/ (* (- cell__policy__B19 4884.0) 10000.0) cell__policy__B19)))\n(assert\n (let (($x106 (and (and (and (and def__policy__B19 true) true) def__policy__B19) (and (distinct cell__policy__B19 0.0) true))))\n (= def__policy__B21 $x106)))\n(assert\n (>= B4 1))\n(assert\n (<= B4 5000))\n(assert\n (let (($x91 (not def__policy__B21)))\n (or $x91 (not true) (and def__policy__B21 true (not (<= 2000.0 cell__policy__B21))))))\n(assert\n (= 101 B4))\n(assert\n (= B5 true))\n(assert\n (= B6 true))\n(check-sat)\n",
+          "smtlib_below": "; benchmark generated from python API\n(set-info :status unknown)\n(declare-fun B6 () Bool)\n(declare-fun B4 () Int)\n(declare-fun B5 () Bool)\n(declare-fun cell__policy__B18 () Real)\n(declare-fun def__policy__B18 () Bool)\n(declare-fun cell__policy__B19 () Real)\n(declare-fun def__policy__B19 () Bool)\n(declare-fun cell__policy__B21 () Real)\n(declare-fun def__policy__B21 () Bool)\n(assert\n (let ((?x26 (ite B6 1000.0 0.0)))\n (let ((?x13 (ite B5 1500.0 0.0)))\n (= cell__policy__B18 (+ (+ ?x13 (ite (< 100.0 (to_real B4)) 2000.0 0.0)) ?x26)))))\n(assert\n (let (($x19 (and (and true true) (ite (< 100.0 (to_real B4)) true true))))\n (let (($x29 (and (and (and true (ite B5 true true)) $x19) (and true (ite B6 true true)))))\n (= def__policy__B18 $x29))))\n(assert\n (= cell__policy__B19 (/ (* 10000.0 (- 10000.0 cell__policy__B18)) 10000.0)))\n(assert\n (let (($x42 (and (and (and true (and true def__policy__B18)) true) (and (distinct 10000.0 0.0) true))))\n (= def__policy__B19 $x42)))\n(assert\n (= cell__policy__B21 (/ (* (- cell__policy__B19 4884.0) 10000.0) cell__policy__B19)))\n(assert\n (let (($x106 (and (and (and (and def__policy__B19 true) true) def__policy__B19) (and (distinct cell__policy__B19 0.0) true))))\n (= def__policy__B21 $x106)))\n(assert\n (>= B4 1))\n(assert\n (<= B4 5000))\n(assert\n (let (($x91 (not def__policy__B21)))\n (or $x91 (not true) (and def__policy__B21 true (not (<= 2000.0 cell__policy__B21))))))\n(assert\n (<= B4 100))\n(check-sat)\n",
+          "baseline_quote": null,
+          "candidate_quote": null
+        },
+        "smtlib_proof": null,
+        "timeout_ms": 3000,
+        "warnings": [],
+        "replay": null,
+        "original_verdict": null,
+        "original_witness": null,
+        "original_reason": null,
+        "original_affected_cell": null
+      },
+      {
+        "check_id": "no_div_error_B24",
+        "kind": "defined",
+        "rule": "B24 is defined",
+        "verdict": "Violation found",
+        "reason": null,
+        "affected_cell": "B24",
+        "witness": {
+          "inputs": {
+            "B4": 250,
+            "B5": false,
+            "B6": false
+          },
+          "cells": {
+            "B4": "250",
+            "B24": null
+          },
+          "display": {
+            "B24": "undefined"
+          },
+          "violation_kind": "target_undefined",
+          "undefined_cell": "B24",
+          "minimal": true,
+          "minimality_reason": null,
+          "smtlib_witness": "; benchmark generated from python API\n(set-info :status unknown)\n(declare-fun B4 () Int)\n(declare-fun cell__policy__B24 () Real)\n(declare-fun def__policy__B24 () Bool)\n(declare-fun B5 () Bool)\n(declare-fun B6 () Bool)\n(assert\n (= cell__policy__B24 (/ 100.0 (- (to_real B4) 250.0))))\n(assert\n (let (($x144 (and (and true (and true true)) (and (distinct (- (to_real B4) 250.0) 0.0) true))))\n (= def__policy__B24 $x144)))\n(assert\n (>= B4 1))\n(assert\n (<= B4 5000))\n(assert\n (not def__policy__B24))\n(assert\n (= 250 B4))\n(assert\n (= B5 false))\n(assert\n (= B6 false))\n(check-sat)\n",
+          "smtlib_below": "; benchmark generated from python API\n(set-info :status unknown)\n(declare-fun B4 () Int)\n(declare-fun cell__policy__B24 () Real)\n(declare-fun def__policy__B24 () Bool)\n(assert\n (= cell__policy__B24 (/ 100.0 (- (to_real B4) 250.0))))\n(assert\n (let (($x144 (and (and true (and true true)) (and (distinct (- (to_real B4) 250.0) 0.0) true))))\n (= def__policy__B24 $x144)))\n(assert\n (>= B4 1))\n(assert\n (<= B4 5000))\n(assert\n (not def__policy__B24))\n(assert\n (<= B4 249))\n(check-sat)\n",
+          "baseline_quote": null,
+          "candidate_quote": null
+        },
+        "smtlib_proof": null,
+        "timeout_ms": 3000,
+        "warnings": [],
+        "replay": null,
+        "original_verdict": null,
+        "original_witness": null,
+        "original_reason": null,
+        "original_affected_cell": null
+      }
+    ],
+    "exit_code": 1
+  },
+  "downloads": [
+    {
+      "filename": "discount_cap_witness.xlsx",
+      "content_base64": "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"
+    },
+    {
+      "filename": "margin_floor_witness.xlsx",
+      "content_base64": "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"
+    },
+    {
+      "filename": "no_div_error_B24_witness.xlsx",
+      "content_base64": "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"
+    }
+  ]
+}

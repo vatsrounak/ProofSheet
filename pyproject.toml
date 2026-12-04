@@ -8,6 +8,10 @@ dependencies = [
     "openpyxl",
     "pytest",
     "hypothesis",
+    "fastapi>=0.115,<0.116",
+    "uvicorn",
+    "python-multipart",
+    "httpx",
 ]
 
 [tool.pytest.ini_options]
