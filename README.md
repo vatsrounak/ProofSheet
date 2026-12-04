@@ -1,5 +1,7 @@
 # ProofSheet by Aletric
 
+[Open the live ProofSheet demo](https://proofsheet.aletric.com/)
+
 ProofSheet checks an Excel pricing workbook against pricing policies before a revision is released. It compiles the formulas the workbook actually contains into Z3, then reports one of three verdicts per policy: **Violation found**, **Verified for the stated inputs**, or **Unable to verify**. A violation comes with a violating deal. The verification result (`result.json`) records whether Z3 proved that deal is the smallest (`minimal`, plus a `minimality_reason` when it is not proven). The browser shows the deal and tags it "Proven minimal deal" or "Counterexample (minimality not proven)". For the original fixture, the smallest violating deal is 101 seats, annual billing, referral. Every reported SMT-LIB query can be replayed in a fresh Z3 solver.
 
 ## What is implemented
@@ -74,12 +76,16 @@ Verification results:
 
 - Earlier checkpoints (before the latest fixes): 984 backend tests with LibreOffice enabled; 991 passed and 11 skipped (all Calc) on a machine without LibreOffice.
 - Latest independent full run with LibreOffice enabled: 1,002 passed, 0 failed, 0 skipped, with one dependency deprecation warning.
-- All five Playwright cases passed against the rebuilt local Docker container after the upload-limit fix. The current frontend passed its build, all six unit tests, and all five local browser cases. Public deployment verification is pending.
+- The frontend build and all six unit tests passed. All five Playwright cases passed against the local Docker container and [proofsheet.aletric.com](https://proofsheet.aletric.com/), including a real workbook upload and witness download.
+
+## Built with Kiro
+
+- The [Design-First compiler spec](.kiro/specs/excel-z3-compiler/) defined the expected verdicts, exact witnesses, and Calc replay before implementation.
+- Kiro used exact rational arithmetic, checked that the input domain was satisfiable, and tracked division errors on active branches. [File-scoped steering](.kiro/steering/z3-safety.md)
+- The [post-task hook](.kiro/hooks/proofsheet-verdict-smoke.json) reran the pricing verdict matrix and the verification failure tests as spec tasks progressed.
+
+See the [Kiro workspace](.kiro/), [Kiro build log](docs/kiro-build-log.md), and [Kiro write-up](docs/submission/kiro-writeup.md) for the implementation and test evidence.
 
 ## Submission material
 
-Drafts are in `docs/submission/`: Devpost description, demo script, and Kiro write-up. They contain marked placeholders (`[PLACEHOLDER: ...]`) that need real values before submission.
-
-## Deployed URL
-
-[PLACEHOLDER: deployed URL]
+The [Devpost description](docs/submission/devpost-description.md), [demo script](docs/submission/demo-script.md), and [Kiro write-up](docs/submission/kiro-writeup.md) are in `docs/submission/`.

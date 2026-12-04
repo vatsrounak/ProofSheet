@@ -1,6 +1,6 @@
-# How we used Kiro (DRAFT)
+# How we used Kiro
 
-Every example below points at a file in this repository. Placeholders in `[PLACEHOLDER: ...]` need real values.
+Every example below points at a file in this repository.
 
 ## Specs
 
@@ -25,7 +25,7 @@ Results, from the repository root (`.venv/bin/python -m pytest backend/tests -q`
 - Earlier checkpoint (LibreOffice not installed): 973 passed, 11 skipped, 1 warning.
 - Earlier checkpoints: 984 backend tests with LibreOffice enabled; 991 passed and 11 skipped (all Calc) without LibreOffice.
 - Latest independent full run with LibreOffice enabled: 1,002 passed, 0 failed, 0 skipped, with one dependency deprecation warning.
-- All five Playwright cases passed against the rebuilt local Docker container after the upload-limit fix. The current frontend passed all six unit tests and all five local browser cases. Public deployment verification is pending.
+- The frontend passed all six unit tests. All five Playwright cases passed against the local Docker container and the [public app](https://proofsheet.aletric.com/), including workbook upload and witness download.
 
 The compiler is checked against an independently written evaluator (`backend/tests/oracle.py`) with unit tests, Hypothesis property tests (for example `test_compiler_oracle_property.py`, `test_policy_properties.py`), and solver query replay tests (`test_query_replay.py`).
 

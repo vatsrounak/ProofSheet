@@ -1,6 +1,4 @@
-# ProofSheet by Aletric: Devpost description (DRAFT)
-
-Placeholders in `[PLACEHOLDER: ...]` must be filled in by the submitter. The final Devpost submission is left to the user.
+# ProofSheet by Aletric: Devpost description
 
 ## Tagline
 
@@ -8,11 +6,11 @@ Check an Excel pricing workbook against pricing policies before you release it, 
 
 ## Inspiration
 
-RevOps and deal-desk leads release pricing workbook revisions after trying a handful of deals. A discount cap or margin floor can still fail at a seat count nobody tried. [PLACEHOLDER: founder's own story, if any]
+RevOps and deal-desk leads can release pricing workbook revisions after trying a handful of deals. A discount cap or margin floor can still fail at a seat count nobody tried.
 
 ## What it does
 
-You pick a sample revision or upload an `.xlsx` with a `Pricing` worksheet. ProofSheet compiles the formulas the workbook contains into Z3 and checks two pricing policies (discount cap and margin floor) across the declared domain: 1 to 5,000 whole seats, with annual-billing and referral flags.
+You pick a sample revision or upload an `.xlsx` that follows the sample `Pricing` layout. ProofSheet compiles the workbook's formulas into Z3 and checks the discount cap and margin floor across 1 to 5,000 whole seats, with annual billing and referral flags.
 
 Each policy gets one of three verdicts: **Violation found**, **Verified for the stated inputs**, or **Unable to verify**. A violation shows a violating deal. The verification result records whether Z3 proved the deal is the smallest, and the browser tags it "Proven minimal deal" or "Counterexample (minimality not proven)". For the original fixture, the smallest violating deal is 101 seats, annual billing, referral. A separate check reports whether the standalone division in B24 (`=100/(B4-250)`) can fail, which it does at 250 seats.
 
@@ -39,7 +37,7 @@ Python 3.12, openpyxl, and Z3 for the compiler and checks (`backend/compiler/`);
 
 ## What we are proud of
 
-The cap-only worksheet looks like a plausible fix. ProofSheet proves it meets the discount cap and finds the same deal still breaches the margin floor. The repaired worksheet passes both pricing rules across the declared domain. The LibreOffice-enabled backend run passed 1,002 tests, and all five local browser acceptance cases passed.
+The cap-only worksheet looks like a plausible fix. ProofSheet proves it meets the discount cap and finds the same deal still breaches the margin floor. The repaired worksheet passes both pricing rules across the declared domain. The LibreOffice-enabled backend run passed 1,002 tests, and all five browser acceptance cases passed against the live app.
 
 ## What is not built yet
 
@@ -51,8 +49,7 @@ Python, FastAPI, Z3, openpyxl, React, TypeScript, Vite, Docker, Kiro
 
 ## Links
 
-- Live demo: [PLACEHOLDER: deployed URL]
-- Source repository: [PLACEHOLDER: repository URL]
-- Demo video: [PLACEHOLDER: video URL]
-- Team: [PLACEHOLDER: names, roles, contact]
-- Screenshots: [PLACEHOLDER: original-revision verdicts], [PLACEHOLDER: repaired-revision verdicts], [PLACEHOLDER: witness download]
+- [Live ProofSheet app](https://proofsheet.aletric.com/)
+- [Source repository](https://github.com/vatsrounak/ProofSheet)
+- [Aletric](https://aletric.com/)
+- [How we used Kiro](https://github.com/vatsrounak/ProofSheet/blob/main/docs/submission/kiro-writeup.md)
